@@ -21,9 +21,9 @@ Hide
 Type "export XDG_CONFIG_HOME=$(mktemp -d) XDG_STATE_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) PS1='\[\e[38;2;240;185;11m\]~ ❯\[\e[0m\] '"
 Enter
 # Ad tables are hidden so the recording shows no advertiser nicknames.
-Type `binancio() { node bin/binancio.js "$@" -n 0; }; npx() { shift; binancio "$@"; }`
+Type `binancio() { node dist/bin.js "$@" -n 0; }; npx() { shift; binancio "$@"; }`
 Enter
-Type "node bin/binancio.js fiats >/dev/null; node bin/binancio.js assets ars >/dev/null; node bin/binancio.js methods ars >/dev/null; clear"
+Type "node dist/bin.js fiats >/dev/null; node dist/bin.js assets ars >/dev/null; node dist/bin.js methods ars >/dev/null; clear"
 Enter
 Sleep 4s
 Show

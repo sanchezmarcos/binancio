@@ -186,7 +186,7 @@ The v1 flags (`--ticker`, `--fiat`, `--pay-types`) still work.
 - Median, weighted average, middle-80% range, liquidity and a price distribution sparkline; off-market ads filtered out.
 - The best ads with limits, availability, advertiser reputation and payment methods.
 - Filters: amount, several payment methods at once, merchants, minimum orders, minimum completion rate.
-- `--watch`, alerts with exit codes, `--json`, `--csv`, and a JavaScript API.
+- `--watch`, alerts with exit codes, `--json`, `--csv`, and a JavaScript API with TypeScript types.
 - Change since your last check, remembered preferences.
 - Assets, fiats and payment methods come live from Binance (cached for a day), so new ones work without a release.
 - 3 requests in parallel instead of 14 in series, with timeouts and retries.

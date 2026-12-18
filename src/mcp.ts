@@ -8,6 +8,47 @@ import { createInterface } from "node:readline";
 import { listAssets, listFiats, listPayMethods } from "./market.js";
 import { marketTool, quoteReport, runQuote } from "./agent.js";
 
+/** The subset of JSON Schema the tool definitions use. */
+interface PropSchema {
+  type: "string" | "number" | "integer" | "boolean" | "array";
+  description?: string;
+  items?: { type: "string" };
+  enum?: string[];
+  default?: unknown;
+  minimum?: number;
+  maximum?: number;
+  exclusiveMinimum?: number;
+}
+
+/** Arguments as the client sent them; validateArgs checks them before a tool runs. */
+type Args = Record<string, any>;
+
+export interface Tool {
+  name: string;
+  title: string;
+  description: string;
+  inputSchema: { type: "object"; properties: Record<string, PropSchema>; required?: string[]; additionalProperties: false };
+  annotations: Record<string, unknown>;
+  run: (args: Args) => Promise<unknown>;
+}
+
+export interface ToolResult {
+  content: { type: "text"; text: string }[];
+  structuredContent?: unknown;
+  isError?: boolean;
+}
+
+interface JsonRpcMessage {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method?: unknown;
+  params?: { protocolVersion?: unknown; name?: unknown; arguments?: unknown };
+}
+
+type JsonRpcResponse =
+  | { jsonrpc: "2.0"; id: JsonRpcMessage["id"]; result: unknown }
+  | { jsonrpc: "2.0"; id: JsonRpcMessage["id"] | null; error: { code: number; message: string } };
+
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS = `Binancio reads live Binance P2P ads (no account or API key needed).
@@ -17,7 +58,7 @@ const INSTRUCTIONS = `Binancio reads live Binance P2P ads (no account or API key
 Buy prices are what the user pays per unit (lower is better); sell prices are what they receive (higher is better).
 Prices change by the minute: quote the timestamp and don't present a quote as guaranteed. Ads carry risk flags (few orders, low completion, off-market price); mention them when recommending an ad. A negative spread rarely means free money: the ads usually differ in payment method or limits.`;
 
-const filterProps = {
+const filterProps: Record<string, PropSchema> = {
   payment_methods: {
     type: "array",
     items: { type: "string" },
@@ -30,7 +71,7 @@ const filterProps = {
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: true };
 
-export const TOOLS = [
+export const TOOLS: Tool[] = [
   {
     name: "get_p2p_market",
     title: "Binance P2P market",
@@ -135,11 +176,12 @@ export const TOOLS = [
 ];
 
 /** Check arguments against the tool's schema closely enough to give agents clear errors. */
-export function validateArgs(tool, args) {
+export function validateArgs(tool: Tool, args: unknown): string | null {
   const { properties, required = [] } = tool.inputSchema;
   if (args === null || typeof args !== "object" || Array.isArray(args)) return "arguments must be an object";
-  for (const key of required) if (args[key] === undefined) return `missing required argument "${key}"`;
-  for (const [key, value] of Object.entries(args)) {
+  const given = args as Args;
+  for (const key of required) if (given[key] === undefined) return `missing required argument "${key}"`;
+  for (const [key, value] of Object.entries(given)) {
     const spec = properties[key];
     if (!spec) return `unknown argument "${key}"`;
     const ok =
@@ -158,27 +200,28 @@ export function validateArgs(tool, args) {
   return null;
 }
 
-const toolError = (message) => ({ content: [{ type: "text", text: message }], isError: true });
+const toolError = (message: string): ToolResult => ({ content: [{ type: "text", text: message }], isError: true });
 
-export async function callTool(name, args = {}) {
+export async function callTool(name: unknown, args: unknown = {}): Promise<ToolResult | null> {
   const tool = TOOLS.find((t) => t.name === name);
   if (!tool) return null;
   const problem = validateArgs(tool, args);
   if (problem) return toolError(`Invalid arguments for ${name}: ${problem}.`);
   try {
-    const result = await tool.run(args);
+    const result = await tool.run(args as Args);
     return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
-  } catch (err) {
+  } catch (e) {
+    const err = e as { userFacing?: boolean; name?: string; message?: string; code?: string; cause?: { code?: string } } | undefined;
     // Tool failures go back to the model as results it can read and act on.
-    const msg = err?.userFacing || err?.name === "BinanceError" ? err.message : `Could not reach Binance P2P: ${err?.cause?.code ?? err?.message ?? err}`;
+    const msg = err?.userFacing || err?.name === "BinanceError" ? String(err.message) : `Could not reach Binance P2P: ${err?.cause?.code ?? err?.message ?? String(e)}`;
     return toolError(err?.code ? `${msg} (${err.code})` : msg);
   }
 }
 
 /** Handle one JSON-RPC message; returns the response, or null for notifications. */
-export async function handle(msg, { version }) {
-  const reply = (result) => ({ jsonrpc: "2.0", id: msg.id, result });
-  const fail = (code, message) => ({ jsonrpc: "2.0", id: msg.id ?? null, error: { code, message } });
+export async function handle(msg: JsonRpcMessage, { version }: { version?: string }): Promise<JsonRpcResponse | null> {
+  const reply = (result: unknown): JsonRpcResponse => ({ jsonrpc: "2.0", id: msg.id, result });
+  const fail = (code: number, message: string): JsonRpcResponse => ({ jsonrpc: "2.0", id: msg.id ?? null, error: { code, message } });
   if (msg?.jsonrpc !== "2.0" || typeof msg.method !== "string") return msg?.id !== undefined ? fail(-32600, "Invalid request") : null;
   const isNotification = msg.id === undefined;
 
@@ -186,7 +229,7 @@ export async function handle(msg, { version }) {
     case "initialize": {
       const asked = msg.params?.protocolVersion;
       return reply({
-        protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
+        protocolVersion: typeof asked === "string" && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "binancio", title: "Binancio", version },
         instructions: INSTRUCTIONS,
@@ -195,7 +238,7 @@ export async function handle(msg, { version }) {
     case "ping":
       return reply({});
     case "tools/list":
-      return reply({ tools: TOOLS.map(({ run, ...t }) => t) });
+      return reply({ tools: TOOLS.map(({ run: _run, ...t }) => t) });
     case "tools/call": {
       const result = await callTool(msg.params?.name, msg.params?.arguments ?? {});
       return result ? reply(result) : fail(-32602, `Unknown tool: ${msg.params?.name}`);
@@ -206,12 +249,16 @@ export async function handle(msg, { version }) {
 }
 
 /** Serve MCP on stdin/stdout until stdin closes. Logs only to stderr. */
-export function serve({ version, input = process.stdin, output = process.stdout } = {}) {
+export function serve({
+  version,
+  input = process.stdin,
+  output = process.stdout,
+}: { version?: string; input?: NodeJS.ReadableStream; output?: NodeJS.WritableStream } = {}): Promise<void> {
   const rl = createInterface({ input, crlfDelay: Infinity });
-  const send = (obj) => output.write(JSON.stringify(obj) + "\n");
+  const send = (obj: unknown) => output.write(JSON.stringify(obj) + "\n");
   rl.on("line", async (line) => {
     if (!line.trim()) return;
-    let msg;
+    let msg: JsonRpcMessage | JsonRpcMessage[];
     try {
       msg = JSON.parse(line);
     } catch {
@@ -220,9 +267,17 @@ export function serve({ version, input = process.stdin, output = process.stdout 
     }
     // Batches came and went in 2025-03-26; answer them anyway.
     const batch = Array.isArray(msg) ? msg : [msg];
-    const replies = (await Promise.all(batch.map((m) => handle(m, { version }).catch((e) => ({ jsonrpc: "2.0", id: m?.id ?? null, error: { code: -32603, message: String(e?.message ?? e) } }))))).filter(Boolean);
+    const replies = (
+      await Promise.all(
+        batch.map((m) =>
+          handle(m, { version }).catch(
+            (e: unknown): JsonRpcResponse => ({ jsonrpc: "2.0", id: m?.id ?? null, error: { code: -32603, message: String((e as Error)?.message ?? e) } })
+          )
+        )
+      )
+    ).filter((r) => r !== null);
     if (Array.isArray(msg)) replies.length && send(replies);
     else if (replies[0]) send(replies[0]);
   });
-  return new Promise((resolve) => rl.on("close", resolve));
+  return new Promise((resolve) => rl.on("close", () => resolve()));
 }
