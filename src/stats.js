@@ -31,7 +31,8 @@ export function removeOutliers(ads, { band = 5, anchorSize = 20 } = {}) {
  * `ads` must already be ordered best-first (as fetchAds returns them).
  */
 export function summarize(ads, { side, trim = true, band = 5 } = {}) {
-  const { kept, removed } = trim ? removeOutliers(ads, { band }) : { kept: ads, removed: [] };
+  const split = removeOutliers(ads, { band });
+  const { kept, removed } = trim ? split : { kept: ads, removed: [] };
   const prices = kept.map((a) => a.price).sort((a, b) => a - b);
   const liquidity = kept.reduce((s, a) => s + a.available, 0);
   const vwap = liquidity > 0 ? kept.reduce((s, a) => s + a.price * a.available, 0) / liquidity : NaN;
@@ -39,6 +40,7 @@ export function summarize(ads, { side, trim = true, band = 5 } = {}) {
   const worst = kept.at(-1)?.price ?? NaN;
   return {
     side,
+    anchor: split.anchor, // reference price for the market
     count: kept.length,
     outliers: removed.length,
     best,
@@ -86,4 +88,58 @@ export function filterByReputation(ads, { minOrders = 0, minCompletion = 0 } = {
       a.advertiser.monthOrders >= minOrders &&
       (minCompletion <= 0 || (a.advertiser.completion ?? 0) * 100 >= minCompletion)
   );
+}
+
+/**
+ * Why an ad deserves a second look, if it does: price far from the market,
+ * an advertiser with little history, or a poor completion rate.
+ */
+export function riskFlags(ad, { anchor, band = 5 } = {}) {
+  const flags = [];
+  if (Number.isFinite(anchor) && Math.abs(ad.price - anchor) / anchor > band / 100) flags.push("price far from the market");
+  if (ad.advertiser.monthOrders < 10) flags.push("few orders");
+  if (ad.advertiser.completion != null && ad.advertiser.completion < 0.9) flags.push("low completion");
+  return flags;
+}
+
+/**
+ * Best price and ad count per payment method on each side. Ads list every
+ * method they accept, so one ad counts under each. Off-market ads are left out.
+ */
+export function byMethod(buyAds = [], sellAds = [], { band = 5, trim = true } = {}) {
+  const rows = new Map();
+  const add = (ads, key) => {
+    const kept = trim ? removeOutliers(ads, { band }).kept : ads;
+    for (const ad of kept) {
+      ad.methodIds.forEach((id, i) => {
+        const row = rows.get(id) ?? { id, name: ad.methods[i] ?? id, buy: null, sell: null };
+        // Ads come best-first, so the first one seen per method is its best.
+        row[key] ??= { best: ad.price, count: 0 };
+        row[key].count++;
+        rows.set(id, row);
+      });
+    }
+  };
+  add(buyAds, "buy");
+  add(sellAds, "sell");
+  return [...rows.values()]
+    .map((r) => ({ ...r, spread: r.buy && r.sell ? r.buy.best - r.sell.best : null }))
+    .sort((a, b) => (b.buy?.count ?? 0) + (b.sell?.count ?? 0) - ((a.buy?.count ?? 0) + (a.sell?.count ?? 0)));
+}
+
+/**
+ * Ads that can fill an order of `amount`, with what each one gives back.
+ * side "BUY": you pay `amount` fiat and receive crypto.
+ * side "SELL": you hand over `amount` crypto and receive fiat.
+ * Returns the matching ads ordered by what you receive, most first.
+ */
+export function quoteAds(ads, { side, amount }) {
+  const out = [];
+  for (const ad of ads) {
+    const fiat = side === "BUY" ? amount : amount * ad.price;
+    const crypto = side === "BUY" ? amount / ad.price : amount;
+    if (fiat < ad.minFiat || fiat > ad.maxFiat || crypto > ad.available + 1e-9) continue;
+    out.push({ ad, receive: side === "BUY" ? crypto : fiat });
+  }
+  return out.sort((a, b) => b.receive - a.receive);
 }

@@ -1,6 +1,8 @@
 # Binancio — Binance P2P prices in your terminal
 
-Binancio reads every ad on Binance P2P for a crypto/fiat pair and tells you what the market really pays: the best price on each side, the median, the spread, how prices moved since you last looked, and the best ads to take right now.
+Binancio reads every ad on Binance P2P for a crypto/fiat pair and tells you what the market really pays: the best price on each side, the median, the spread, the best price per payment method, how prices moved since you last looked, and the best ads to take right now. Ask it what an amount gets you, and in Argentina and Venezuela it puts P2P next to the official and parallel dollar.
+
+<p align="center"><img width="100%" src="docs/demo.gif" alt="binancio showing the USDT/ARS market, the best price per payment method and a quote for 500,000 ARS"></p>
 
 ```sh
 npx binancio usdt ars
@@ -21,6 +23,9 @@ npx binancio usdt ars
 
    Spread          1.94 ARS (0.11% of mid 1,741.03)
 
+   Dollar          Official 1,650 · MEP 1,661 · CCL 1,748 · Blue 1,690
+   P2P vs MEP      buy +4.9% · sell +4.7%
+
    Buy prices      1,742.00 ██▆▄▂▂▃▄▃▁▂▁▁▂▂▂ ▂▁▁▁▁▁▁ 1,830.15
    Sell prices     1,653.02 ▁▂▁▁▁▁▁▂ ▁▁▁▃▁▂▃▂▄▂▂▄▅██ 1,740.06
 
@@ -35,6 +40,9 @@ npx binancio usdt ars
 
 ```sh
 binancio usdt ars                        # both sides of the market
+binancio quote 500k ars usdt             # what 500,000 ARS buys right now
+binancio quote 300 usdt ars              # what 300 USDT sells for
+binancio usdt ars -b                     # best price per payment method
 binancio                                 # pick from menus (remembers your last choice)
 binancio usdt ars --pay mercadopago,uala # only these payment methods
 binancio usdt ars --amount 500000        # only ads that take 500,000 ARS in one order
@@ -44,6 +52,31 @@ binancio usdt ars -o sell                # one side only
 binancio methods ars                     # payment methods for a fiat
 binancio assets ars                      # cryptos tradable for a fiat
 ```
+
+### Quotes
+
+`binancio quote <amount> <have> <want>` answers "how much do I get?". The currency you have decides the side: fiat means you buy, crypto means you sell. It only counts ads whose limits and availability fit the amount, picks the one that gives you the most, and compares it with a median ad and, for ARS and VES, with the reference dollar. Amounts take `500000`, `500_000`, `500k` or `1.5m`. The exit code is 3 when no ad takes the amount.
+
+```
+ binancio 2.0.0   500,000 ARS → USDT
+
+   You get         286.63 USDT at 1,744.40 ARS/USDT
+   At the median   284.90 USDT (best ad gives +1.73 more)
+   At MEP          300.97 USDT (1,661.30 ARS/USD)
+   Ads that fit    193 of 279
+```
+
+### Best price by payment method
+
+`-b, --by-method [rows]` adds a table with the best buy and sell price, ad count and spread for each payment method. A negative spread there means someone sells cheaper than someone else buys with the same method, and it is marked with ⇄.
+
+### Local dollar
+
+For USD stablecoins in ARS and VES, Binancio shows the local dollar rates (official, MEP, CCL and blue for Argentina; BCV and parallel for Venezuela, from [dolarapi.com](https://dolarapi.com)) and how far P2P sits from the reference one. `--no-fx` turns it off.
+
+### Risk flags
+
+Ads are marked with ⚠ when the advertiser has fewer than 10 orders in 30 days, a completion rate under 90%, or a price far from the rest of the market. Not proof of anything, just worth a second look.
 
 Arguments go in either order (`binancio ars usdt` works) and are case-insensitive. Payment methods match loosely: `mercadopago`, `"Mercado Pago"` and `MercadoPagoNew` are the same.
 
@@ -79,12 +112,14 @@ console.log(m.buy.stats.best, m.sell.stats.best, m.spread.pct);
 
 ```
 -p, --pay <methods>     only ads with these payment methods (repeat or comma-separate)
--a, --amount <fiat>     only ads that accept this fiat amount
+-a, --amount <fiat>     only ads that accept this fiat amount (500000, 500k)
 -o, --operation <side>  only one side of the market: BUY or SELL
 -m, --merchants         only verified merchants
 --min-orders <n>        advertiser's minimum orders in the last 30 days
 --min-completion <pct>  advertiser's minimum completion rate, 0–100
 -n, --top <n>           how many of the best ads to list (0 hides them, default 5)
+-b, --by-method [rows]  best price per payment method (default 10 rows)
+--no-fx                 skip local dollar rates (ARS, VES)
 --band <pct>            ads within this % of the top of the book count as the market (default 5)
 --no-trim               count every ad, even far off-market ones
 -w, --watch [seconds]   refresh every N seconds (default 30)
@@ -109,6 +144,11 @@ The v1 flags (`--ticker`, `--fiat`, `--pay-types`) still work.
 ## What's new in 2.0
 
 - Both sides of the market and the spread in one run.
+- `quote`: what an amount gets you right now, from the ads that actually take it.
+- Best price per payment method (`-b`).
+- Official, MEP, CCL and blue dollar next to P2P for ARS; BCV and parallel for VES.
+- ⚠ flags on ads from advertisers with little history, low completion or off-market prices.
+- Fits 80-column terminals: less important columns drop out first.
 - Median, weighted average, middle-80% range, liquidity and a price distribution sparkline; off-market ads filtered out.
 - The best ads with limits, availability, advertiser reputation and payment methods.
 - Filters: amount, several payment methods at once, merchants, minimum orders, minimum completion rate.

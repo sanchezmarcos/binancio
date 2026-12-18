@@ -1,7 +1,8 @@
 // Terminal, JSON and CSV output.
 
 import pc from "picocolors";
-import { histogram } from "./stats.js";
+import { histogram, riskFlags } from "./stats.js";
+import { USD_STABLES as USD_LIKE } from "./fx.js";
 
 const color = pc.isColorSupported;
 const gold = (s) => (color ? `\x1b[38;2;240;185;11m${s}\x1b[39m` : s);
@@ -79,7 +80,7 @@ export function describeFilters(q, payNames = []) {
  * Human output for a market. `previous` is an earlier snapshot of the same
  * market (from history or the last watch tick) to show the change.
  */
-export function renderMarket(m, { version, filters, previous, previousLabel, top = 5, cols = 100, alert } = {}) {
+export function renderMarket(m, { version, filters, previous, previousLabel, top = 5, cols = 100, alert, fx, band = 5 } = {}) {
   const out = [];
   const ref = [m.buy?.stats.median, m.sell?.stats.median, m.buy?.stats.best, m.sell?.stats.best].find(Number.isFinite);
   const d = ref ? decimals(ref) : 2;
@@ -122,8 +123,9 @@ export function renderMarket(m, { version, filters, previous, previousLabel, top
   if (m.spread) {
     out.push("");
     out.push(`   ${pad(dim("Spread"), L)}${bold(`${price(m.spread.abs)} ${m.fiat}`)} ${dim(`(${m.spread.pct.toFixed(2)}% of mid ${price(m.spread.mid)})`)}`);
-    if (m.spread.abs < 0) out.push(`   ${pad("", L)}${dim("Crossed book: the best ads on each side want different payment methods.")}`);
+    if (m.spread.abs < 0) out.push(`   ${pad("", L)}${dim("Crossed: the best ads use different payment methods.")}`);
   }
+  if (fx && USD_LIKE.has(m.asset)) out.push("", ...renderFx(m, fx, price, L));
 
   out.push("");
   for (const [side, s] of sides) {
@@ -138,42 +140,156 @@ export function renderMarket(m, { version, filters, previous, previousLabel, top
       out.push("");
       const n = Math.min(top, s.ads.length);
       out.push(` ${bold(`${n === 1 ? "Best ad" : `Best ${n} ads`} to ${side.toLowerCase()} ${m.asset}`)}`);
-      out.push(...renderAds(s.ads.slice(0, top), m, cols, price));
+      out.push(...renderAds(s.ads.slice(0, top), m, cols, price, { anchor: s.stats.anchor, band }));
     }
   }
   out.push("");
   return out.join("\n");
 }
 
-function renderAds(ads, m, cols, price) {
-  const lim = (a) => `${compact(a.minFiat)} – ${compact(a.maxFiat)}`;
-  const fixed = [
-    ["Price", Math.max(5, ...ads.map((a) => width(price(a.price)))), (a) => bold(price(a.price)), padL],
-    [`Limits ${m.fiat}`, 15, lim, pad],
-    [`${m.asset}`, 9, (a) => compact(a.available), padL],
-    ["Advertiser", 18, (a) => cut(a.advertiser.name ?? "?", 15) + (a.advertiser.merchant ? gold(" ✓") : ""), pad],
-    ["30d", 5, (a) => String(a.advertiser.monthOrders), padL],
-    ["Done", 6, (a) => (a.advertiser.completion == null ? "—" : `${Math.round(a.advertiser.completion * 100)}%`), padL],
-  ];
-  const used = 3 + fixed.reduce((s, [, w]) => s + w + 2, 0);
-  const methodsW = Math.max(10, cols - used - 1);
-  const header = fixed.map(([h, w, , p]) => p(dim(h), w)).join("  ") + "  " + dim("Methods");
-  const lines = [`   ${header}`];
-  for (const a of ads) {
-    const cells = fixed.map(([, w, f, p]) => p(f(a), w)).join("  ");
-    lines.push(`   ${cells}  ${dim(cut(a.methods.join(", "), methodsW))}`);
+/**
+ * Table of ads that fits `cols` columns, dropping the least useful columns
+ * first on narrow terminals. `rows` are ads, or `{ ad, receive }` for quotes.
+ */
+function renderAds(rows, m, cols, price, { anchor, band, receive } = {}) {
+  const items = rows.map((r) => (r.ad ? r : { ad: r }));
+  const flagsOf = new Map(items.map(({ ad }) => [ad, riskFlags(ad, { anchor, band })]));
+  const columns = [
+    receive && { h: "You get", keep: 9, align: padL, cell: (it) => bold(green(receive(it.receive))) },
+    { h: "Price", keep: 9, align: padL, cell: (it) => (receive ? price(it.ad.price) : bold(price(it.ad.price))) },
+    { h: `Limits ${m.fiat}`, keep: 8, align: pad, cell: (it) => `${compact(it.ad.minFiat)} – ${compact(it.ad.maxFiat)}` },
+    { h: m.asset, keep: 2, align: padL, cell: (it) => compact(it.ad.available) },
+    {
+      h: "Advertiser",
+      keep: 9,
+      align: pad,
+      cell: (it) =>
+        cut(it.ad.advertiser.name ?? "?", 14) +
+        (it.ad.advertiser.merchant ? gold(" ✓") : "") +
+        (flagsOf.get(it.ad).length ? red(" ⚠") : ""),
+    },
+    { h: "30d", keep: 1, align: padL, cell: (it) => String(it.ad.advertiser.monthOrders) },
+    { h: "Done", keep: 3, align: padL, cell: (it) => (it.ad.advertiser.completion == null ? "—" : `${Math.round(it.ad.advertiser.completion * 100)}%`) },
+  ].filter(Boolean);
+  for (const c of columns) c.w = Math.max(width(c.h), ...items.map((it) => width(c.cell(it))));
+
+  const METHODS_MIN = 12;
+  const total = (cs) => 3 + cs.reduce((t, c) => t + c.w + 2, 0) + METHODS_MIN;
+  let shown = columns;
+  while (total(shown) > cols) {
+    const droppable = shown.filter((c) => c.keep < 9);
+    if (!droppable.length) break;
+    const drop = droppable.reduce((lo, c) => (c.keep < lo.keep ? c : lo));
+    shown = shown.filter((c) => c !== drop);
   }
+  const methodsW = Math.max(METHODS_MIN, cols - total(shown) + METHODS_MIN);
+  const lines = [`   ${shown.map((c) => c.align(dim(c.h), c.w)).join("  ")}  ${dim("Methods")}`];
+  for (const it of items) {
+    lines.push(`   ${shown.map((c) => c.align(c.cell(it), c.w)).join("  ")}  ${dim(cut(it.ad.methods.join(", "), methodsW))}`);
+  }
+  const reasons = [...new Set([...flagsOf.values()].flat())];
+  if (reasons.length) lines.push(`   ${red("⚠")} ${dim(cut(`check before trading: ${reasons.join(", ")}`, cols - 6))}`);
   return lines;
 }
 
-export function toJSON(m, { top = 5, query } = {}) {
+/** Dollar rates and how far P2P sits from the reference one. */
+function renderFx(m, fx, price, L) {
+  if (!fx) return [];
+  const out = [];
+  const rate = (v) => num(v, v >= 1000 ? 0 : 2);
+  const rates = fx.rates.map((r) => `${r.name} ${bold(rate(r.rate))}`).join(dim(" · "));
+  out.push(`   ${pad(dim("Dollar"), L)}${rates}`);
+  const ref = fx.rates.find((r) => r.name === fx.reference);
+  if (ref) {
+    const gap = (v) => (Number.isFinite(v) ? pct(((v - ref.rate) / ref.rate) * 100, 1) : "—");
+    const parts = [m.buy && `buy ${bold(gap(m.buy.stats.best))}`, m.sell && `sell ${bold(gap(m.sell.stats.best))}`].filter(Boolean);
+    out.push(`   ${pad(dim(cut(`P2P vs ${ref.name}`, L - 1)), L)}${parts.join(dim(" · "))}`);
+  }
+  return out;
+}
+
+/** Best price per payment method, both sides. */
+export function renderByMethod(m, rows, { cols = 100, limit = 10 } = {}) {
+  const d = decimals([m.buy?.stats.median, m.sell?.stats.median].find(Number.isFinite) ?? 1);
+  const price = (v) => (v == null ? dim("—") : num(v, d));
+  const shown = rows.slice(0, limit);
+  const sides = [m.buy && "buy", m.sell && "sell"].filter(Boolean);
+  const cols_ = [
+    { h: "Method", align: pad, cell: (r) => cut(r.name, 26) },
+    ...sides.flatMap((side) => [
+      { h: side === "buy" ? "Buy" : "Sell", align: padL, cell: (r) => (r[side] ? price(r[side].best) : dim("—")) },
+      { h: "ads", align: padL, cell: (r) => dim(String(r[side]?.count ?? 0)) },
+    ]),
+    sides.length === 2 && {
+      h: "Spread",
+      align: padL,
+      cell: (r) => (r.spread == null ? dim("—") : r.spread < 0 ? green(bold(`${price(r.spread)} ⇄`)) : price(r.spread)),
+    },
+  ].filter(Boolean);
+  for (const c of cols_) c.w = Math.max(width(c.h), ...shown.map((r) => width(c.cell(r))));
+  const out = [` ${bold("Best price by payment method")}`];
+  out.push(`   ${cols_.map((c) => c.align(dim(c.h), c.w)).join("  ")}`);
+  for (const r of shown) out.push(`   ${cols_.map((c) => c.align(c.cell(r), c.w)).join("  ")}`.trimEnd());
+  if (rows.length > shown.length) out.push(`   ${dim(`…and ${rows.length - shown.length} more (--by-method ${rows.length} lists all)`)}`);
+  if (shown.some((r) => r.spread != null && r.spread < 0)) {
+    out.push(`   ${green("⇄")} ${dim(cut("Negative spread: someone sells cheaper than someone else buys, same method.", cols - 6))}`);
+  }
+  return out.join("\n");
+}
+
+/**
+ * What a given amount gets you right now.
+ * q: { side, amount, have, get } — e.g. BUY, 500000, "ARS", "USDT".
+ */
+export function renderQuote(m, q, matches, { version, filters, top = 5, cols = 100, fx } = {}) {
+  const s = q.side === "BUY" ? m.buy : m.sell;
+  const ref = s.stats.median;
+  const d = decimals(Number.isFinite(ref) ? ref : 1);
+  const price = (v) => num(v, d);
+  const recv = (v) => (q.side === "BUY" ? num(v, v >= 1000 ? 2 : v >= 1 ? 2 : 6) : num(v, 2));
+  const when = new Date(m.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const L = 16;
+  const out = [""];
+  out.push(` ${gold(bold("binancio"))} ${dim(version ?? "")}   ${bold(`${num(q.amount, q.side === "BUY" ? 0 : 2)} ${q.have}`)} ${dim("→")} ${bold(q.get)}   ${dim(when)}`);
+  out.push(` ${dim(filters)}`, "");
+
+  if (!matches.length) {
+    out.push(`   ${red("No ad takes that amount.")} ${dim("Try another amount or fewer filters.")}`, "");
+    return out.join("\n");
+  }
+  const best = matches[0];
+  const atMedian = q.side === "BUY" ? q.amount / ref : q.amount * ref;
+  out.push(`   ${pad(dim("You get"), L)}${bold(green(`${recv(best.receive)} ${q.get}`))} ${dim(`at ${price(best.ad.price)} ${m.fiat}/${m.asset}`)}`);
+  if (Number.isFinite(atMedian)) {
+    const diff = best.receive - atMedian;
+    out.push(`   ${pad(dim("At the median"), L)}${recv(atMedian)} ${q.get} ${dim(`(best ad gives ${diff >= 0 ? "+" : ""}${recv(diff)} more)`)}`);
+  }
+  if (fx && USD_LIKE.has(m.asset)) {
+    const official = fx.rates.find((r) => r.name === fx.reference);
+    if (official) {
+      const atRef = q.side === "BUY" ? q.amount / official.rate : q.amount * official.rate;
+      out.push(`   ${pad(dim(cut(`At ${official.name}`, L - 1)), L)}${recv(atRef)} ${q.get} ${dim(`(${price(official.rate)} ${m.fiat}/USD)`)}`);
+    }
+  }
+  out.push(`   ${pad(dim("Ads that fit"), L)}${matches.length} ${dim(`of ${s.ads.length}`)}`);
+  if (top > 0) {
+    const n = Math.min(top, matches.length);
+    out.push("");
+    out.push(` ${bold(n === 1 ? "Best ad that takes it" : `Best ${n} ads that take it`)}`);
+    out.push(...renderAds(matches.slice(0, n), m, cols, price, { anchor: s.stats.anchor, band: q.band, receive: recv }));
+  }
+  out.push("");
+  return out.join("\n");
+}
+
+export function toJSON(m, { top = 5, query, byMethod } = {}) {
   const side = (s) =>
     s && {
       total: s.total,
       stats: s.stats,
       top: s.ads.slice(0, top),
     };
-  return JSON.stringify({ ...m, query, buy: side(m.buy), sell: side(m.sell) }, null, 2);
+  return JSON.stringify({ ...m, query, buy: side(m.buy), sell: side(m.sell), ...(byMethod ? { byMethod } : {}) }, null, 2);
 }
 
 const csvCell = (v) => {

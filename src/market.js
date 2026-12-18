@@ -3,6 +3,7 @@
 import { fetchAds, fetchAssets, fetchFiats, fetchPayMethods } from "./api.js";
 import { filterByReputation, spread, summarize } from "./stats.js";
 import { cached } from "./store.js";
+import { fetchFx, hasFx, USD_STABLES } from "./fx.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -47,12 +48,14 @@ export async function resolvePayMethods(fiat, names, opts) {
  * @param {number} [q.minCompletion] advertiser's completion rate, 0–100
  * @param {boolean} [q.trim=true]    drop off-market ads from the stats
  * @param {number} [q.band=5]        percent around the top of the book that counts as the market
+ * @param {boolean} [q.fx=true]      also fetch local dollar rates (ARS, VES) for USD stablecoins
  */
 export async function getMarket(q, opts) {
   const asset = q.asset.toUpperCase();
   const fiat = q.fiat.toUpperCase();
   const sides = !q.side || q.side === "BOTH" ? ["BUY", "SELL"] : [q.side];
 
+  const fxPromise = q.fx !== false && USD_STABLES.has(asset) && hasFx(fiat) ? fetchFx(fiat) : Promise.resolve(null);
   const results = await Promise.all(
     sides.map(async (side) => {
       const { ads: raw, total } = await fetchAds(
@@ -64,6 +67,7 @@ export async function getMarket(q, opts) {
     })
   );
   const by = Object.fromEntries(results);
+  const fx = await fxPromise;
   return {
     asset,
     fiat,
@@ -71,5 +75,6 @@ export async function getMarket(q, opts) {
     buy: by.BUY ?? null,
     sell: by.SELL ?? null,
     spread: spread(by.BUY?.stats, by.SELL?.stats),
+    fx,
   };
 }
