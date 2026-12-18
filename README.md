@@ -200,19 +200,6 @@ Requires Node.js 20 or newer.
 npm install -g binancio
 ```
 
-## Support
-
-In case you want to support Binancio development.
-
-#### Gumroad link:
-[https://sanchezmarcosme.gumroad.com/l/binancio](https://sanchezmarcosme.gumroad.com/l/binancio)
-
-#### Ξ Ethereum address:
-
-```
-0xaA48b4238C0fF0112977395B247C0341acB8809F
-```
-
 ## License
 
 [MIT](/LICENSE) © [Sanchez Marcos](https://github.com/sanchezmarcos)
