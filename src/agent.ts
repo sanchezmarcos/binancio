@@ -3,15 +3,16 @@
 // any breaking change to these objects.
 
 import { getMarket, listFiats, resolvePayMethods } from "./market.js";
-import { byMethod, quoteAds, riskFlags } from "./stats.js";
+import { byMethod, quoteAds, riskFlags, type MethodRow, type QuoteMatch } from "./stats.js";
 import { BinancioError } from "./errors.js";
+import type { Ad, Fx, Market, MarketSide, Side, Spread } from "./types.js";
 
 export { BinancioError };
 
 export const SCHEMA_VERSION = 1;
 
 // Only used to tell which argument is the crypto; any asset Binance lists still works.
-export const CRYPTO = new Set(["USDT", "USDC", "FDUSD", "BTC", "ETH", "BNB", "SOL", "XRP", "DOGE", "ADA", "TRX", "TON", "DAI", "WLD", "TRUMP"]);
+export const CRYPTO: ReadonlySet<string> = new Set(["USDT", "USDC", "FDUSD", "BTC", "ETH", "BNB", "SOL", "XRP", "DOGE", "ADA", "TRX", "TON", "DAI", "WLD", "TRUMP"]);
 
 const LEGEND = {
   buy: "Ads where you buy the asset. Prices are what you pay in fiat per unit; lower is better for you.",
@@ -20,17 +21,50 @@ const LEGEND = {
   stats: "best is the first ad Binance shows. median, vwap and the percentiles leave out off-market ads (beyond `band` % of the top of the book). Prices move by the minute.",
 };
 
+/** What a person or agent typed: any case, either order, payment method names. */
+export interface LooseQuery {
+  asset?: string;
+  fiat?: string;
+  side?: string;
+  payMethods?: string[];
+  amount?: number;
+  merchantsOnly?: boolean;
+  minOrders?: number;
+  minCompletion?: number;
+  trim?: boolean;
+  band?: number;
+  fx?: boolean;
+}
+
+/** A market query with every default filled in. */
+export interface Query {
+  asset: string;
+  fiat: string;
+  side: Side | "BOTH";
+  /** Binance identifiers. */
+  payMethods: string[];
+  amount: number | undefined;
+  merchantsOnly: boolean;
+  minOrders: number;
+  minCompletion: number;
+  trim: boolean;
+  band: number;
+  fx: boolean;
+}
+
+const isSide = (s: string): s is Side | "BOTH" => s === "BUY" || s === "SELL" || s === "BOTH";
+
 /**
  * Build a market query from loose input (what a person or agent typed):
  * case-insensitive codes, either order, payment method names.
  */
-export async function buildQuery(input) {
+export async function buildQuery(input: LooseQuery): Promise<{ query: Query; payNames: string[] }> {
   let asset = input.asset?.toUpperCase();
   let fiat = input.fiat?.toUpperCase();
   if (!asset || !fiat) throw new BinancioError("missing_market", "Say which market, e.g. asset USDT and fiat ARS.");
   if (CRYPTO.has(fiat) && !CRYPTO.has(asset)) [asset, fiat] = [fiat, asset];
   const side = input.side ? String(input.side).toUpperCase() : "BOTH";
-  if (!["BUY", "SELL", "BOTH"].includes(side)) throw new BinancioError("bad_side", "side must be BUY, SELL or BOTH.");
+  if (!isSide(side)) throw new BinancioError("bad_side", "side must be BUY, SELL or BOTH.");
   const pay = await resolvePayMethods(fiat, input.payMethods ?? []);
   return {
     query: {
@@ -50,8 +84,19 @@ export async function buildQuery(input) {
   };
 }
 
+export interface AdView {
+  id: string;
+  price: number;
+  available: number;
+  minFiat: number;
+  maxFiat: number;
+  methods: string[];
+  advertiser: { name: string; merchant: boolean; ordersLast30d: number; completionPct: number | null };
+  flags: string[];
+}
+
 /** Compact, flat view of an ad for agents. */
-export function adView(ad, { anchor, band } = {}) {
+export function adView(ad: Ad, { anchor, band }: { anchor?: number; band?: number } = {}): AdView {
   return {
     id: ad.id,
     price: ad.price,
@@ -69,7 +114,23 @@ export function adView(ad, { anchor, band } = {}) {
   };
 }
 
-function sideView(s, { top, band }) {
+export interface SideView {
+  best: number | null;
+  median: number | null;
+  vwap: number | null;
+  p10: number | null;
+  p90: number | null;
+  min: number | null;
+  max: number | null;
+  ads: number;
+  offMarketAds: number;
+  merchants: number;
+  liquidity: number;
+  liquidityFiat: number;
+  topAds: AdView[];
+}
+
+function sideView(s: MarketSide | null, { top, band }: { top: number; band: number }) {
   if (!s) return null;
   const { stats } = s;
   return {
@@ -89,11 +150,33 @@ function sideView(s, { top, band }) {
   };
 }
 
-/** NaN and Infinity are not JSON; turn them into null. */
-const clean = (value) => JSON.parse(JSON.stringify(value, (_k, v) => (typeof v === "number" && !Number.isFinite(v) ? null : v)));
+/**
+ * NaN and Infinity are not JSON; turn them into null. The result type is the
+ * JSON an agent receives, which is why report numbers are typed `number | null`.
+ */
+const clean = <T>(value: unknown): T =>
+  JSON.parse(JSON.stringify(value, (_k, v: unknown) => (typeof v === "number" && !Number.isFinite(v) ? null : v))) as T;
+
+export interface MarketReport {
+  schemaVersion: number;
+  source: "Binance P2P";
+  at: string;
+  asset: string;
+  fiat: string;
+  query?: Query;
+  buy: SideView | null;
+  sell: SideView | null;
+  spread: Spread | null;
+  fx: Fx | null;
+  byMethod?: MethodRow[];
+  legend: typeof LEGEND;
+}
 
 /** JSON report of a market fetched with getMarket. */
-export function marketReport(m, { query, top = 5, methods = false, methodRows = 20 } = {}) {
+export function marketReport(
+  m: Market,
+  { query, top = 5, methods = false, methodRows = 20 }: { query?: Query; top?: number; methods?: boolean; methodRows?: number } = {}
+): MarketReport {
   const band = query?.band ?? 5;
   return clean({
     schemaVersion: SCHEMA_VERSION,
@@ -112,22 +195,30 @@ export function marketReport(m, { query, top = 5, methods = false, methodRows = 
 }
 
 /** Fetch a market and return its JSON report. */
-export async function marketTool(input, { top = 5, methods = false } = {}) {
+export async function marketTool(input: LooseQuery, { top = 5, methods = false }: { top?: number; methods?: boolean } = {}): Promise<MarketReport> {
   const { query } = await buildQuery(input);
   const m = await getMarket(query);
   return marketReport(m, { query, top, methods });
 }
 
+export interface QuoteSides {
+  side: Side;
+  asset: string;
+  fiat: string;
+  have: string;
+  want: string;
+}
+
 /** Which side a quote is on: holding fiat means buying, holding crypto means selling. */
-export async function quoteSide(have, want) {
+export async function quoteSide(have: string, want: string): Promise<QuoteSides> {
   have = have.toUpperCase();
   want = want.toUpperCase();
-  let side;
+  let side: Side | undefined;
   if (CRYPTO.has(want) && !CRYPTO.has(have)) side = "BUY";
   else if (CRYPTO.has(have) && !CRYPTO.has(want)) side = "SELL";
   else {
     const fiats = await listFiats().catch(() => []);
-    const isFiat = (c) => fiats.some((f) => f.code === c);
+    const isFiat = (c: string) => fiats.some((f) => f.code === c);
     if (isFiat(have) && !isFiat(want)) side = "BUY";
     else if (isFiat(want) && !isFiat(have)) side = "SELL";
   }
@@ -136,25 +227,66 @@ export async function quoteSide(have, want) {
   return { side, asset, fiat, have, want };
 }
 
+export interface QuoteInput extends Omit<LooseQuery, "asset" | "fiat" | "side" | "amount"> {
+  amount: number;
+  have: string;
+  want: string;
+}
+
+export interface QuoteResult extends QuoteSides {
+  m: Market;
+  /** The side of the market the quote fills against. */
+  s: MarketSide;
+  matches: QuoteMatch[];
+  query: Query;
+  payNames: string[];
+  amount: number;
+}
+
 /**
  * Quote an amount. Returns everything both the terminal view and the JSON
  * report need.
  */
-export async function runQuote({ amount, have, want, ...filters }) {
+export async function runQuote({ amount, have, want, ...filters }: QuoteInput): Promise<QuoteResult> {
   if (!(amount > 0)) throw new BinancioError("bad_amount", "amount must be a positive number.");
   const sides = await quoteSide(have, want);
   const { query, payNames } = await buildQuery({ ...filters, asset: sides.asset, fiat: sides.fiat, side: sides.side, amount: undefined });
   const m = await getMarket(query);
-  const s = sides.side === "BUY" ? m.buy : m.sell;
+  const s = (sides.side === "BUY" ? m.buy : m.sell)!; // getMarket fetched this side
   const matches = quoteAds(s.ads, { side: sides.side, amount });
   return { m, s, matches, query, payNames, ...sides, amount };
 }
 
-export function quoteReport({ m, s, matches, query, side, have, want, amount }, { top = 3 } = {}) {
+export interface QuoteOption {
+  receive: number;
+  price: number;
+  ad: AdView;
+}
+
+export interface QuoteReport {
+  schemaVersion: number;
+  source: "Binance P2P";
+  at: string;
+  side: Side;
+  have: { currency: string; amount: number };
+  want: { currency: string };
+  asset: string;
+  fiat: string;
+  query: Query;
+  best: QuoteOption | null;
+  atMedian: { price: number | null; receive: number | null };
+  atReferenceDollar: { name: string; rate: number; receive: number } | null;
+  adsThatFit: number;
+  adsConsidered: number;
+  options: QuoteOption[];
+  legend: { receive: string; fit: string };
+}
+
+export function quoteReport({ m, s, matches, query, side, have, want, amount }: QuoteResult, { top = 3 }: { top?: number } = {}): QuoteReport {
   const band = query.band ?? 5;
-  const receiveAt = (price) => (side === "BUY" ? amount / price : amount * price);
-  const ref = m.fx?.rates.find((r) => r.name === m.fx.reference);
-  const option = ({ ad, receive }) => ({ receive, price: ad.price, ad: adView(ad, { anchor: s.stats.anchor, band }) });
+  const receiveAt = (price: number) => (side === "BUY" ? amount / price : amount * price);
+  const ref = m.fx?.rates.find((r) => r.name === m.fx?.reference);
+  const option = ({ ad, receive }: QuoteMatch) => ({ receive, price: ad.price, ad: adView(ad, { anchor: s.stats.anchor, band }) });
   return clean({
     schemaVersion: SCHEMA_VERSION,
     source: "Binance P2P",

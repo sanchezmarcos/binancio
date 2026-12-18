@@ -13,17 +13,19 @@ const dirs = {
 };
 
 let disabled = process.env.BINANCIO_NO_STORE === "1";
-export const disableStore = () => (disabled = true);
+export const disableStore = (): void => {
+  disabled = true;
+};
 
-function readJSON(file, fallback) {
+function readJSON<T>(file: string, fallback: T): T {
   try {
-    return JSON.parse(readFileSync(file, "utf8"));
+    return JSON.parse(readFileSync(file, "utf8")) as T;
   } catch {
     return fallback;
   }
 }
 
-function writeJSON(dir, name, value) {
+function writeJSON(dir: string, name: string, value: unknown): void {
   if (disabled) return;
   try {
     mkdirSync(dir, { recursive: true });
@@ -32,9 +34,9 @@ function writeJSON(dir, name, value) {
 }
 
 /** Return a cached value younger than `ttl` ms, or compute and store it. */
-export async function cached(key, ttl, compute) {
+export async function cached<T>(key: string, ttl: number, compute: () => Promise<T>): Promise<T> {
   const file = join(dirs.cache, `${key}.json`);
-  const hit = disabled ? null : readJSON(file, null);
+  const hit = disabled ? null : readJSON<{ at: number; value: T } | null>(file, null);
   if (hit && Date.now() - hit.at < ttl) return hit.value;
   try {
     const value = await compute();
@@ -46,16 +48,38 @@ export async function cached(key, ttl, compute) {
   }
 }
 
-export const loadPrefs = () => (disabled ? {} : readJSON(join(dirs.config, "prefs.json"), {}));
-export const savePrefs = (prefs) => writeJSON(dirs.config, "prefs.json", { ...loadPrefs(), ...prefs });
+/** The last market looked at. */
+export interface Prefs {
+  asset?: string;
+  fiat?: string;
+  /** Binance payment method identifiers. */
+  pay?: string[];
+}
+
+export const loadPrefs = (): Prefs => (disabled ? {} : readJSON<Prefs>(join(dirs.config, "prefs.json"), {}));
+export const savePrefs = (prefs: Prefs): void => writeJSON(dirs.config, "prefs.json", { ...loadPrefs(), ...prefs });
+
+/** Best and median price of one side at one moment. */
+export interface SidePoint {
+  best: number;
+  median: number;
+}
+
+export interface Snapshot {
+  /** Market and filters, so only like is compared with like. */
+  key: string;
+  at: string;
+  buy: SidePoint | null;
+  sell: SidePoint | null;
+}
 
 const historyFile = () => join(dirs.state, "history.jsonl");
 const MAX_HISTORY_BYTES = 2_000_000;
 
 /** Last recorded snapshot for this market key, if any. */
-export function lastSnapshot(key) {
+export function lastSnapshot(key: string): Snapshot | null {
   if (disabled) return null;
-  let text;
+  let text: string;
   try {
     text = readFileSync(historyFile(), "utf8");
   } catch {
@@ -64,14 +88,14 @@ export function lastSnapshot(key) {
   const lines = text.trimEnd().split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     try {
-      const snap = JSON.parse(lines[i]);
+      const snap = JSON.parse(lines[i]!) as Snapshot;
       if (snap.key === key) return snap;
     } catch {}
   }
   return null;
 }
 
-export function recordSnapshot(snap) {
+export function recordSnapshot(snap: Snapshot): void {
   if (disabled) return;
   try {
     mkdirSync(dirs.state, { recursive: true });

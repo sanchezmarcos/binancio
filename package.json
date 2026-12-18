@@ -1,24 +1,30 @@
 {
   "name": "binancio",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Binance P2P prices in your terminal and for AI agents: best price, median, spread, quotes, live watch and alerts for any crypto/fiat pair. Includes an MCP server.",
   "type": "module",
   "bin": {
-    "binancio": "bin/binancio.js"
+    "binancio": "dist/bin.js"
   },
   "exports": {
-    ".": "./src/index.js"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
   },
+  "types": "./dist/index.d.ts",
   "files": [
-    "bin",
-    "src"
+    "dist"
   ],
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test",
-    "start": "node bin/binancio.js"
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc",
+    "test": "tsx --test test/*.test.ts",
+    "start": "tsx src/bin.ts",
+    "prepack": "npm run build"
   },
   "author": "Sanchez Marcos",
   "license": "MIT",
@@ -52,6 +58,9 @@
     "picocolors": "^1.1.1"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.3"
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@types/node": "^20.19.43",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
   }
 }

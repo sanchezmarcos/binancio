@@ -3,6 +3,7 @@
 # Needs Google Chrome, vhs and ffmpeg. Run from the repo root: docs/demo/build.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+npm run build >/dev/null
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp" docs/demo/terminal.mp4' EXIT
 

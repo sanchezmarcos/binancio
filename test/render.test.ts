@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { ago, compact, num, renderMarket, sparkline, toCSV } from "../src/render.js";
 import { marketReport } from "../src/agent.js";
 import { summarize, spread } from "../src/stats.js";
+import type { Ad, Market } from "../src/types.js";
 
-const ad = (price, name = "seller, \"quoted\"") => ({
+const ad = (price: number, name = "seller, \"quoted\""): Ad => ({
   id: `id${price}`,
   price,
   available: 50,
@@ -14,7 +15,7 @@ const ad = (price, name = "seller, \"quoted\"") => ({
   advertiser: { name, merchant: true, monthOrders: 120, completion: 0.995 },
 });
 
-function market() {
+function market(): Market {
   const buyAds = [100, 101, 102, 103].map((p) => ad(p));
   const sellAds = [99, 98, 97].map((p) => ad(p));
   const buy = { ads: buyAds, total: 4, stats: summarize(buyAds, { side: "BUY" }) };
@@ -22,7 +23,7 @@ function market() {
   return { asset: "USDT", fiat: "ARS", at: "2026-12-18T20:00:00Z", buy, sell, spread: spread(buy.stats, sell.stats) };
 }
 
-const plain = (s) => s.replace(/\x1b\[[0-9;]*m/g, "");
+const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
 
 test("num picks sensible decimals", () => {
   assert.equal(num(1740.5), "1,740.50");
@@ -72,7 +73,7 @@ test("renderMarket explains an empty book", () => {
 
 test("marketReport: stable, compact and valid JSON", () => {
   const m = market();
-  m.sell.stats.vwap = NaN;
+  m.sell!.stats.vwap = NaN;
   const d = JSON.parse(JSON.stringify(marketReport(m, { top: 1, methods: true })));
   assert.equal(d.schemaVersion, 1);
   assert.equal(d.buy.topAds.length, 1);
@@ -88,5 +89,5 @@ test("marketReport: stable, compact and valid JSON", () => {
 test("toCSV escapes quotes and commas", () => {
   const lines = toCSV(market()).split("\n");
   assert.equal(lines.length, 1 + 4 + 3);
-  assert.match(lines[1], /^BUY,100,50,1000,50000,"seller, ""quoted""",true,120,0.995,Mercadopago\|Uala,id100$/);
+  assert.match(lines[1] ?? "", /^BUY,100,50,1000,50000,"seller, ""quoted""",true,120,0.995,Mercadopago\|Uala,id100$/);
 });

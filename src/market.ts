@@ -1,24 +1,26 @@
 // High-level API: one call returns both sides of a market, summarized.
 
-import { fetchAds, fetchAssets, fetchFiats, fetchPayMethods } from "./api.js";
+import { fetchAds, fetchAssets, fetchFiats, fetchPayMethods, type RequestOptions } from "./api.js";
 import { filterByReputation, spread, summarize } from "./stats.js";
 import { cached } from "./store.js";
 import { BinancioError } from "./errors.js";
 import { fetchFx, hasFx, USD_STABLES } from "./fx.js";
+import type { Asset, Fiat, Market, MarketSide, PayMethod, Side } from "./types.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
-export const listFiats = (opts) => cached("fiats", DAY, () => fetchFiats(opts));
-export const listAssets = (fiat, opts) => cached(`assets-${fiat}`, DAY, () => fetchAssets(fiat, opts));
-export const listPayMethods = (fiat, opts) => cached(`methods-${fiat}`, DAY, () => fetchPayMethods(fiat, opts));
+export const listFiats = (opts?: RequestOptions): Promise<Fiat[]> => cached("fiats", DAY, () => fetchFiats(opts));
+export const listAssets = (fiat: string, opts?: RequestOptions): Promise<Asset[]> => cached(`assets-${fiat}`, DAY, () => fetchAssets(fiat, opts));
+export const listPayMethods = (fiat: string, opts?: RequestOptions): Promise<PayMethod[]> =>
+  cached(`methods-${fiat}`, DAY, () => fetchPayMethods(fiat, opts));
 
-const squash = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /**
  * Turn what a person typed ("mercadopago", "Mercado Pago", "MercadoPagoNew")
  * into Binance identifiers. Unknown names throw with suggestions.
  */
-export async function resolvePayMethods(fiat, names, opts) {
+export async function resolvePayMethods(fiat: string, names: string[] | undefined, opts?: RequestOptions): Promise<PayMethod[]> {
   if (!names?.length) return [];
   const known = await listPayMethods(fiat, opts);
   return names.map((name) => {
@@ -36,30 +38,39 @@ export async function resolvePayMethods(fiat, names, opts) {
   });
 }
 
-/**
- * Fetch and summarize a market.
- *
- * @param {object} q
- * @param {string} q.asset   e.g. "USDT"
- * @param {string} q.fiat    e.g. "ARS"
- * @param {("BUY"|"SELL"|"BOTH")} [q.side="BOTH"]
- * @param {string[]} [q.payMethods]  Binance identifiers (see resolvePayMethods)
- * @param {number} [q.amount]        fiat amount the ad must accept
- * @param {boolean} [q.merchantsOnly]
- * @param {number} [q.minOrders]     advertiser's orders in the last 30 days
- * @param {number} [q.minCompletion] advertiser's completion rate, 0–100
- * @param {boolean} [q.trim=true]    drop off-market ads from the stats
- * @param {number} [q.band=5]        percent around the top of the book that counts as the market
- * @param {boolean} [q.fx=true]      also fetch local dollar rates (ARS, VES) for USD stablecoins
- */
-export async function getMarket(q, opts) {
+export interface MarketQuery {
+  /** e.g. "USDT" */
+  asset: string;
+  /** e.g. "ARS" */
+  fiat: string;
+  /** Default "BOTH". */
+  side?: Side | "BOTH";
+  /** Binance identifiers (see resolvePayMethods). */
+  payMethods?: string[];
+  /** Fiat amount the ad must accept. */
+  amount?: number;
+  merchantsOnly?: boolean;
+  /** Advertiser's orders in the last 30 days. */
+  minOrders?: number;
+  /** Advertiser's completion rate, 0–100. */
+  minCompletion?: number;
+  /** Drop off-market ads from the stats. Default true. */
+  trim?: boolean;
+  /** Percent around the top of the book that counts as the market. Default 5. */
+  band?: number;
+  /** Also fetch local dollar rates (ARS, VES) for USD stablecoins. Default true. */
+  fx?: boolean;
+}
+
+/** Fetch and summarize a market. */
+export async function getMarket(q: MarketQuery, opts?: RequestOptions): Promise<Market> {
   const asset = q.asset.toUpperCase();
   const fiat = q.fiat.toUpperCase();
-  const sides = !q.side || q.side === "BOTH" ? ["BUY", "SELL"] : [q.side];
+  const sides: Side[] = !q.side || q.side === "BOTH" ? ["BUY", "SELL"] : [q.side];
 
   const fxPromise = q.fx !== false && USD_STABLES.has(asset) && hasFx(fiat) ? fetchFx(fiat) : Promise.resolve(null);
   const results = await Promise.all(
-    sides.map(async (side) => {
+    sides.map(async (side): Promise<[Side, MarketSide]> => {
       const { ads: raw, total } = await fetchAds(
         { asset, fiat, side, payMethods: q.payMethods, amount: q.amount, merchantsOnly: q.merchantsOnly },
         opts
@@ -68,7 +79,7 @@ export async function getMarket(q, opts) {
       return [side, { ads, total, stats: summarize(ads, { side, trim: q.trim !== false, band: q.band }) }];
     })
   );
-  const by = Object.fromEntries(results);
+  const by = Object.fromEntries(results) as Partial<Record<Side, MarketSide>>;
   const fx = await fxPromise;
   return {
     asset,

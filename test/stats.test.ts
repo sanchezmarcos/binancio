@@ -1,11 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { Ad } from "../src/types.js";
 import { filterByReputation, histogram, median, quantile, removeOutliers, spread, summarize } from "../src/stats.js";
 
-const ad = (price, available = 10, advertiser = {}) => ({
+const ad = (price: number, available = 10, advertiser: Partial<Ad["advertiser"]> = {}): Ad => ({
   id: String(price) + Math.random(),
   price,
   available,
+  minFiat: 0,
+  maxFiat: Infinity,
   methods: [],
   advertiser: { name: "x", merchant: false, monthOrders: 50, completion: 0.99, ...advertiser },
 });
@@ -62,6 +65,7 @@ test("summarize of an empty book is NaN, not a crash", () => {
 
 test("spread is ask minus bid", () => {
   const sp = spread({ best: 102 }, { best: 98 });
+  assert.ok(sp);
   assert.equal(sp.abs, 4);
   assert.equal(sp.mid, 100);
   assert.equal(sp.pct, 4);

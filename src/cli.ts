@@ -4,34 +4,66 @@ import { getMarket, listAssets, listFiats, listPayMethods } from "./market.js";
 import { ago, describeFilters, num, renderByMethod, renderMarket, renderQuote, style, toCSV } from "./render.js";
 import { byMethod } from "./stats.js";
 import { BinancioError, buildQuery, marketReport, quoteReport, runQuote } from "./agent.js";
-import { disableStore, lastSnapshot, loadPrefs, recordSnapshot, savePrefs } from "./store.js";
+import { disableStore, lastSnapshot, loadPrefs, recordSnapshot, savePrefs, type Prefs, type Snapshot } from "./store.js";
+import type { Market, Side } from "./types.js";
 
-const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+/** Options shared by the market view and `quote` (see addFilterOptions). */
+interface FilterOptions {
+  pay?: string[];
+  merchants?: boolean;
+  minOrders?: number;
+  minCompletion?: number;
+  top: number;
+  band: number;
+  fx: boolean;
+  json?: boolean;
+  history: boolean;
+}
+
+interface MarketOptions extends FilterOptions {
+  payTypes?: string[];
+  amount?: number;
+  operation?: Side;
+  /** Rows to list; `true` until the action fills in the default. */
+  byMethod?: number | true;
+  trim: boolean;
+  /** Seconds between refreshes; `true` until the action fills in the default. */
+  watch?: number | true;
+  alertBelow?: number;
+  alertAbove?: number;
+  csv?: boolean;
+  interactive?: boolean;
+  ticker?: string;
+  fiat?: string;
+}
+
+const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
 const { gold, bold, dim, red, green } = style;
 
 /** "500000", "500_000", "500,000", "500k" and "1.5m" all parse. */
-export function parseAmount(v) {
+export function parseAmount(v: string | number): number {
   const m = String(v).trim().toLowerCase().replace(/[_,]/g, "").match(/^(\d+(?:\.\d+)?)([km]?)$/);
   if (!m) return NaN;
-  return Number(m[1]) * { "": 1, k: 1e3, m: 1e6 }[m[2]];
+  const unit: Record<string, number> = { "": 1, k: 1e3, m: 1e6 };
+  return Number(m[1]) * unit[m[2] ?? ""]!;
 }
-const positiveNumber = (label) => (v) => {
+const positiveNumber = (label: string) => (v: string): number => {
   const n = parseAmount(v);
   if (!Number.isFinite(n) || n <= 0) throw new InvalidArgumentError(`${label} must be a positive number (500000, 500k, 1.5m).`);
   return n;
 };
-const percent = (v) => {
+const percent = (v: string): number => {
   const n = Number(v);
   if (!Number.isFinite(n) || n < 0 || n > 100) throw new InvalidArgumentError("Must be between 0 and 100.");
   return n;
 };
-const collect = (v, prev = []) => [...prev, ...v.split(",").map((s) => s.trim()).filter(Boolean)];
+const collect = (v: string, prev: string[] = []): string[] => [...prev, ...v.split(",").map((s) => s.trim()).filter(Boolean)];
 
-function spinner(text) {
+function spinner(text: string): { stop(): void } {
   if (!process.stderr.isTTY) return { stop() {} };
   const frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
   let i = 0;
-  const id = setInterval(() => process.stderr.write(`\r ${gold(frames[i++ % frames.length])} ${dim(text)}`), 80);
+  const id = setInterval(() => process.stderr.write(`\r ${gold(frames[i++ % frames.length] ?? "")} ${dim(text)}`), 80);
   return {
     stop() {
       clearInterval(id);
@@ -40,7 +72,7 @@ function spinner(text) {
   };
 }
 
-async function interview(defaults) {
+async function interview(defaults: Prefs): Promise<{ asset: string; fiat: string; pay: string[]; amount: number | undefined }> {
   const [{ default: search }, { default: select }, { default: checkbox }, { default: input }] = await Promise.all([
     import("@inquirer/search"),
     import("@inquirer/select"),
@@ -48,9 +80,9 @@ async function interview(defaults) {
     import("@inquirer/input"),
   ]);
   const fiats = await listFiats();
-  const fiat = await search({
+  const fiat = await search<string>({
     message: "Fiat currency",
-    source: (term) => {
+    source: (term: string | undefined) => {
       const t = (term ?? defaults.fiat ?? "").toUpperCase();
       const list = fiats.filter((f) => f.code.includes(t)).map((f) => ({ name: `${f.code}  ${dim(f.symbol)}`, value: f.code }));
       // Binance's list misses some live markets (EUR, for one), so a typed code is always offered.
@@ -59,7 +91,7 @@ async function interview(defaults) {
     },
   });
   const assets = await listAssets(fiat);
-  const asset = await select({
+  const asset = await select<string>({
     message: "Crypto",
     choices: assets.map((a) => ({ name: `${a.code.padEnd(6)} ${dim(a.name ?? "")}`, value: a.code })),
     default: assets.some((a) => a.code === defaults.asset) ? defaults.asset : "USDT",
@@ -68,7 +100,7 @@ async function interview(defaults) {
   const methods = await listPayMethods(fiat);
   const previous = fiat === defaults.fiat ? defaults.pay ?? [] : [];
   const pay = methods.length
-    ? await checkbox({
+    ? await checkbox<string>({
         message: "Payment methods (space to pick, none = any)",
         choices: methods.map((m) => ({
           // Binance has a few methods with the same display name (two "Uala"s for ARS).
@@ -81,14 +113,14 @@ async function interview(defaults) {
     : [];
   const amountText = await input({
     message: `Amount in ${fiat} you want to trade ${dim("(empty = any)")}`,
-    validate: (v) => !v.trim() || Number(v.replace(/[_,.]/g, "")) > 0 || "Type a number or leave it empty",
+    validate: (v: string) => !v.trim() || Number(v.replace(/[_,.]/g, "")) > 0 || "Type a number or leave it empty",
   });
   const amount = amountText.trim() ? Number(amountText.replace(/[_,.]/g, "")) : undefined;
   return { asset, fiat, pay, amount };
 }
 
-function checkAlerts(m, o) {
-  const hits = [];
+function checkAlerts(m: Market, o: Pick<MarketOptions, "alertBelow" | "alertAbove">): string[] {
+  const hits: string[] = [];
   if (o.alertBelow != null && m.buy && m.buy.stats.best <= o.alertBelow) {
     hits.push(`Buy ${m.asset} at ${num(m.buy.stats.best)} ${m.fiat} (≤ ${num(o.alertBelow)})`);
   }
@@ -98,7 +130,7 @@ function checkAlerts(m, o) {
   return hits;
 }
 
-async function run(assetArg, fiatArg, o) {
+async function run(assetArg: string | undefined, fiatArg: string | undefined, o: MarketOptions & { watch?: number; byMethod?: number }): Promise<void> {
   if (o.history === false) disableStore();
   const prefs = loadPrefs();
   const machine = o.json || o.csv;
@@ -142,6 +174,7 @@ async function run(assetArg, fiatArg, o) {
   savePrefs({ asset, fiat, pay: query.payMethods });
 
   const key = [asset, fiat, query.side, ...query.payMethods.sort(), amount ?? "", o.merchants ? "m" : "", query.minOrders, query.minCompletion, o.trim === false ? "all" : o.band].join("|");
+  const watch = o.watch;
   const filters = describeFilters(query, pay.map((m) => m.name));
   const cols = Math.min(process.stdout.columns || Number(process.env.COLUMNS) || 110, 140);
 
@@ -154,14 +187,14 @@ async function run(assetArg, fiatArg, o) {
     }
   };
 
-  const snapshotOf = (m) => ({
+  const snapshotOf = (m: Market): Snapshot => ({
     key,
     at: m.at,
     buy: m.buy && { best: m.buy.stats.best, median: m.buy.stats.median },
     sell: m.sell && { best: m.sell.stats.best, median: m.sell.stats.median },
   });
 
-  if (!o.watch) {
+  if (!watch) {
     const m = await fetchOnce();
     const prev = lastSnapshot(key);
     recordSnapshot(snapshotOf(m));
@@ -176,7 +209,7 @@ async function run(assetArg, fiatArg, o) {
           version,
           filters,
           previous: prev,
-          previousLabel: prev && ago(Date.parse(m.at) - Date.parse(prev.at)),
+          previousLabel: prev ? ago(Date.parse(m.at) - Date.parse(prev.at)) : null,
           top: o.top,
           cols,
           alert,
@@ -194,15 +227,15 @@ async function run(assetArg, fiatArg, o) {
 
   // Watch mode: redraw every N seconds and compare against the previous tick.
   let prev = lastSnapshot(key);
-  let prevLabel = prev && "last run";
+  let prevLabel = "last run";
   let alerted = false;
   for (;;) {
-    let m;
+    let m: Market;
     try {
       m = await fetchOnce();
     } catch (err) {
-      process.stderr.write(red(` ${err.message} — retrying in ${o.watch}s\n`));
-      await new Promise((r) => setTimeout(r, o.watch * 1000));
+      process.stderr.write(red(` ${(err as Error).message} — retrying in ${watch}s\n`));
+      await new Promise((r) => setTimeout(r, watch * 1000));
       continue;
     }
     recordSnapshot(snapshotOf(m));
@@ -213,13 +246,13 @@ async function run(assetArg, fiatArg, o) {
       process.stdout.write("\x1b[2J\x1b[H");
       console.log(renderMarket(m, { version, filters, previous: prev, previousLabel: prevLabel, top: o.top, cols, alert, fx: m.fx, band: o.band }));
       if (o.byMethod) console.log(renderByMethod(m, byMethod(m.buy?.ads, m.sell?.ads, { band: o.band, trim: o.trim }), { cols, limit: o.byMethod }));
-      console.log(dim(` Refreshing every ${o.watch}s · Ctrl+C to stop`));
+      console.log(dim(` Refreshing every ${watch}s · Ctrl+C to stop`));
     }
     if (hits.length && !alerted) process.stdout.write("\x07");
     alerted = hits.length > 0;
     prev = snapshotOf(m);
     prevLabel = "last refresh";
-    await new Promise((r) => setTimeout(r, o.watch * 1000));
+    await new Promise((r) => setTimeout(r, watch * 1000));
   }
 }
 
@@ -227,7 +260,7 @@ async function run(assetArg, fiatArg, o) {
  * `binancio quote 500k ars usdt`: what that amount gets you right now.
  * The currency you have decides the side: fiat → you buy, crypto → you sell.
  */
-async function quote(amount, have, want, o) {
+async function quote(amount: number, have: string, want: string, o: FilterOptions): Promise<void> {
   if (o.history === false) disableStore();
   const spin = o.json ? { stop() {} } : spinner("Reading ads from Binance P2P…");
   let r;
@@ -256,8 +289,10 @@ async function quote(amount, have, want, o) {
   if (!r.matches.length) process.exitCode = 3;
 }
 
-async function listCommand(what, fiatArg, o = {}) {
-  const out = (data, text) => console.log(o.json ? JSON.stringify(data, null, 2) : text());
+type ListKind = "fiats" | "assets" | "methods";
+
+async function listCommand(what: ListKind, fiatArg: string | undefined, o: { json?: boolean } = {}): Promise<void> {
+  const out = (data: unknown, text: () => string) => console.log(o.json ? JSON.stringify(data, null, 2) : text());
   if (what === "fiats") {
     const fiats = await listFiats();
     out({ fiats }, () => fiats.map((f) => `${f.code}  ${dim(f.symbol)}`).join("\n"));
@@ -275,7 +310,7 @@ async function listCommand(what, fiatArg, o = {}) {
 }
 
 /** Filters shared by the market view and `quote`. */
-function addFilterOptions(cmd) {
+function addFilterOptions(cmd: Command): Command {
   return cmd
     .option("-p, --pay <methods>", "only ads with these payment methods (repeat or comma-separate)", collect)
     .option("-m, --merchants", "only verified merchants")
@@ -288,7 +323,7 @@ function addFilterOptions(cmd) {
     .option("--no-history", "don't read or write local history and preferences");
 }
 
-export async function main(argv = process.argv) {
+export async function main(argv: string[] = process.argv): Promise<void> {
   const program = new Command();
   program
     .name("binancio")
@@ -301,15 +336,15 @@ export async function main(argv = process.argv) {
     .addOption(new Option("--pay-types <methods>", "alias of --pay").argParser(collect).hideHelp())
     .option("-a, --amount <fiat>", "only ads that accept this fiat amount (500000, 500k)", positiveNumber("Amount"))
     .addOption(
-      new Option("-o, --operation <side>", "only one side of the market: BUY or SELL").argParser((v) => {
+      new Option("-o, --operation <side>", "only one side of the market: BUY or SELL").argParser((v: string) => {
         const up = v.toUpperCase();
         if (up !== "BUY" && up !== "SELL") throw new InvalidArgumentError("Use BUY or SELL.");
         return up;
       })
     )
-    .option("-b, --by-method [rows]", "best price per payment method (default 10 rows)", (v) => Math.max(1, parseInt(v, 10) || 10))
+    .option("-b, --by-method [rows]", "best price per payment method (default 10 rows)", (v: string) => Math.max(1, parseInt(v, 10) || 10))
     .option("--no-trim", "count every ad, even far off-market ones")
-    .option("-w, --watch [seconds]", "refresh every N seconds (default 30)", (v) => Math.max(10, Number(v) || 30))
+    .option("-w, --watch [seconds]", "refresh every N seconds (default 30)", (v: string) => Math.max(10, Number(v) || 30))
     .option("--alert-below <price>", "alert when the best price to buy is at or below this", positiveNumber("--alert-below"))
     .option("--alert-above <price>", "alert when the best price to sell is at or above this", positiveNumber("--alert-above"))
     .option("--csv", "print every ad as CSV")
@@ -334,11 +369,9 @@ Examples:
 
 The exit code is 3 when --alert-below/--alert-above did not fire.`
     )
-    .action(async (asset, fiat, o) => {
-      if (o.watch === true) o.watch = 30;
-      if (o.byMethod === true) o.byMethod = 10;
+    .action(async (asset: string | undefined, fiat: string | undefined, o: MarketOptions) => {
       if (o.payTypes) o.pay = [...(o.pay ?? []), ...o.payTypes.filter((p) => p !== "*")];
-      await run(asset, fiat, o);
+      await run(asset, fiat, { ...o, watch: o.watch === true ? 30 : o.watch, byMethod: o.byMethod === true ? 10 : o.byMethod });
     });
 
   addFilterOptions(
@@ -350,16 +383,16 @@ The exit code is 3 when --alert-below/--alert-above did not fire.`
       .argument("<want>", "the currency you want")
   )
     .addHelpText("after", "\nThe exit code is 3 when no ad takes the amount.")
-    .action((amount, have, want, o) => quote(amount, have, want, o));
+    .action((amount: number, have: string, want: string, o: FilterOptions) => quote(amount, have, want, o));
 
-  for (const what of ["fiats", "assets", "methods"]) {
+  for (const what of ["fiats", "assets", "methods"] as const) {
     const cmd = program.command(what).description(
       { fiats: "list fiat currencies", assets: "list cryptos tradable for a fiat", methods: "list payment methods for a fiat" }[what]
     );
     if (what !== "fiats") cmd.argument("[fiat]");
     cmd.option("--json", "print JSON");
-    cmd.action((...args) => {
-      const o = args.at(-2);
+    cmd.action((...args: unknown[]) => {
+      const o = args.at(-2) as { json?: boolean };
       return listCommand(what, typeof args[0] === "string" ? args[0] : undefined, o);
     });
   }
@@ -374,16 +407,17 @@ The exit code is 3 when --alert-below/--alert-above did not fire.`
 
   try {
     await program.parseAsync(argv);
-  } catch (err) {
+  } catch (e) {
+    const err = e as { name?: string; message?: string; userFacing?: boolean; cause?: { code?: string } } | undefined;
     if (err?.name === "ExitPromptError") {
       process.exitCode = 130;
       return;
     }
     const known = err?.userFacing || err?.name === "BinanceError";
-    const msg = known ? err.message : `Could not reach Binance P2P: ${err?.cause?.code ?? err?.message ?? err}`;
+    const msg = known ? String(err?.message) : `Could not reach Binance P2P: ${err?.cause?.code ?? err?.message ?? String(e)}`;
     if (argv.includes("--json")) {
       // Agents parse this; the code is stable, the message is for people.
-      const code = err instanceof BinancioError ? err.code : err?.name === "BinanceError" ? "binance_error" : "network_error";
+      const code = e instanceof BinancioError ? e.code : err?.name === "BinanceError" ? "binance_error" : "network_error";
       console.error(JSON.stringify({ error: { code, message: msg } }));
     } else {
       console.error(`\n ${red("✖")} ${msg}\n`);

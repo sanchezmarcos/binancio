@@ -4,12 +4,16 @@ import { byMethod, quoteAds, riskFlags, summarize } from "../src/stats.js";
 import { renderByMethod, renderMarket, renderQuote } from "../src/render.js";
 import { fetchFx } from "../src/fx.js";
 import { disableStore } from "../src/store.js";
+import type { Ad, Market, Side } from "../src/types.js";
 import { parseAmount } from "../src/cli.js";
 
 disableStore();
 
-const plain = (s) => s.replace(/\x1b\[[0-9;]*m/g, "");
-const ad = (price, { methods = ["MercadoPagoNew"], min = 1000, max = 100000, available = 100, orders = 50, completion = 0.99, name = "trader" } = {}) => ({
+const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+const ad = (
+  price: number,
+  { methods = ["MercadoPagoNew"], min = 1000, max = 100000, available = 100, orders = 50, completion = 0.99, name = "trader" } = {}
+): Ad => ({
   id: `${price}-${methods.join()}-${name}`,
   price,
   available,
@@ -40,14 +44,14 @@ test("quoteAds: buying with fiat respects limits and availability", () => {
   ];
   const q = quoteAds(ads, { side: "BUY", amount: 3000 });
   assert.deepEqual(q.map((x) => x.ad.price), [100, 102]);
-  assert.equal(q[0].receive, 30);
+  assert.equal(q[0]?.receive, 30);
 });
 
 test("quoteAds: selling crypto checks the fiat it converts to", () => {
   const ads = [ad(100, { max: 4000 }), ad(98), ad(99, { available: 5 })];
   const q = quoteAds(ads, { side: "SELL", amount: 50 }); // 5,000 fiat
   assert.deepEqual(q.map((x) => x.ad.price), [98]);
-  assert.equal(q[0].receive, 4900);
+  assert.equal(q[0]?.receive, 4900);
 });
 
 test("byMethod: best per method per side, counted once per ad and method", () => {
@@ -55,11 +59,12 @@ test("byMethod: best per method per side, counted once per ad and method", () =>
   const sell = [ad(99, { methods: ["UALA"] }), ad(98, { methods: ["MP"] })];
   const rows = byMethod(buy, sell, { trim: false });
   const mp = rows.find((r) => r.id === "MP");
+  assert.ok(mp);
   assert.deepEqual(mp.buy, { best: 100, count: 2 });
   assert.deepEqual(mp.sell, { best: 98, count: 1 });
   assert.equal(mp.spread, 2);
-  assert.equal(rows[0].id, "MP"); // most ads first
-  assert.equal(rows.find((r) => r.id === "BANK").sell, null);
+  assert.equal(rows[0]?.id, "MP"); // most ads first
+  assert.equal(rows.find((r) => r.id === "BANK")?.sell, null);
 });
 
 test("riskFlags", () => {
@@ -68,7 +73,7 @@ test("riskFlags", () => {
   assert.deepEqual(riskFlags(ad(100, { orders: 3, completion: 0.8 }), { anchor: 100 }), ["few orders", "low completion"]);
 });
 
-function market(buyAds, sellAds) {
+function market(buyAds: Ad[], sellAds: Ad[]): Market {
   const buy = { ads: buyAds, total: buyAds.length, stats: summarize(buyAds, { side: "BUY" }) };
   const sell = { ads: sellAds, total: sellAds.length, stats: summarize(sellAds, { side: "SELL" }) };
   return { asset: "USDT", fiat: "ARS", at: "2026-12-18T20:00:00Z", buy, sell, spread: null };
@@ -92,7 +97,7 @@ test("market view shows dollar rates and the gap for stablecoins", () => {
 
 test("renderByMethod lists methods and points out negative spreads", () => {
   const m = market([ad(100, { methods: ["X"] })], [ad(101, { methods: ["X"] })]);
-  const out = plain(renderByMethod(m, byMethod(m.buy.ads, m.sell.ads, { trim: false })));
+  const out = plain(renderByMethod(m, byMethod(m.buy?.ads, m.sell?.ads, { trim: false })));
   assert.match(out, /X name\s+100\.00\s+1\s+101\.00\s+1\s+-1\.00 ⇄/);
   assert.match(out, /Negative spread/);
 });
@@ -100,7 +105,7 @@ test("renderByMethod lists methods and points out negative spreads", () => {
 test("renderQuote: best ad, comparison with the median, empty case", () => {
   const buys = [ad(100), ad(101), ad(102)];
   const m = market(buys, []);
-  const q = { side: "BUY", amount: 5000, have: "ARS", get: "USDT", band: 5 };
+  const q = { side: "BUY" as Side, amount: 5000, have: "ARS", get: "USDT", band: 5 };
   const out = plain(renderQuote(m, q, quoteAds(buys, q), { filters: "", top: 2 }));
   assert.match(out, /5,000 ARS → USDT/);
   assert.match(out, /You get\s+50\.00 USDT at 100\.00 ARS\/USDT/);
@@ -115,7 +120,8 @@ test("fetchFx picks the rates and survives failures", async () => {
     { casa: "contadoconliqui", venta: 1748.2 },
     { casa: "blue", venta: 1690 },
   ];
-  const fx = await fetchFx("ARS", { fetchImpl: async () => ({ ok: true, json: async () => rows }) });
+  const fx = await fetchFx("ARS", { fetchImpl: async () => ({ ok: true, json: async () => rows }) as unknown as Response });
+  assert.ok(fx);
   assert.deepEqual(fx.rates.map((r) => r.name), ["Official", "MEP", "CCL", "Blue"]);
   assert.equal(fx.reference, "MEP");
   assert.equal(await fetchFx("ARS", { fetchImpl: async () => { throw new Error("offline"); } }), null);
