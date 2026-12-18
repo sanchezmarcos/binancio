@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ago, compact, num, renderMarket, sparkline, toCSV, toJSON } from "../src/render.js";
+import { ago, compact, num, renderMarket, sparkline, toCSV } from "../src/render.js";
+import { marketReport } from "../src/agent.js";
 import { summarize, spread } from "../src/stats.js";
 
 const ad = (price, name = "seller, \"quoted\"") => ({
@@ -69,11 +70,19 @@ test("renderMarket explains an empty book", () => {
   assert.match(plain(renderMarket(m, { filters: "" })), /No ads match/);
 });
 
-test("toJSON keeps stats and only the top ads", () => {
-  const d = JSON.parse(toJSON(market(), { top: 1 }));
-  assert.equal(d.buy.top.length, 1);
-  assert.equal(d.buy.stats.best, 100);
+test("marketReport: stable, compact and valid JSON", () => {
+  const m = market();
+  m.sell.stats.vwap = NaN;
+  const d = JSON.parse(JSON.stringify(marketReport(m, { top: 1, methods: true })));
+  assert.equal(d.schemaVersion, 1);
+  assert.equal(d.buy.topAds.length, 1);
+  assert.equal(d.buy.best, 100);
+  assert.equal(d.buy.topAds[0].advertiser.completionPct, 99.5);
+  assert.deepEqual(d.buy.topAds[0].flags, []);
+  assert.equal(d.sell.vwap, null); // NaN is not JSON
   assert.equal(d.spread.abs, 1);
+  assert.ok(Array.isArray(d.byMethod));
+  assert.match(d.legend.buy, /what you pay/);
 });
 
 test("toCSV escapes quotes and commas", () => {

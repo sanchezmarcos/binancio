@@ -1,14 +1,13 @@
 import { Command, InvalidArgumentError, Option } from "commander";
 import { readFileSync } from "node:fs";
-import { getMarket, listAssets, listFiats, listPayMethods, resolvePayMethods } from "./market.js";
-import { ago, describeFilters, num, renderByMethod, renderMarket, renderQuote, style, toCSV, toJSON } from "./render.js";
-import { byMethod, quoteAds } from "./stats.js";
+import { getMarket, listAssets, listFiats, listPayMethods } from "./market.js";
+import { ago, describeFilters, num, renderByMethod, renderMarket, renderQuote, style, toCSV } from "./render.js";
+import { byMethod } from "./stats.js";
+import { BinancioError, buildQuery, marketReport, quoteReport, runQuote } from "./agent.js";
 import { disableStore, lastSnapshot, loadPrefs, recordSnapshot, savePrefs } from "./store.js";
 
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const { gold, bold, dim, red, green } = style;
-// Only used to spot swapped arguments; any asset Binance lists still works.
-const CRYPTO = new Set(["USDT", "USDC", "FDUSD", "BTC", "ETH", "BNB", "SOL", "XRP", "DOGE", "ADA", "TRX", "TON", "DAI", "WLD", "TRUMP"]);
 
 /** "500000", "500_000", "500,000", "500k" and "1.5m" all parse. */
 export function parseAmount(v) {
@@ -121,29 +120,25 @@ async function run(assetArg, fiatArg, o) {
   // Fall back to the last market looked at.
   fiat ??= prefs.fiat;
   asset ??= fiat ? prefs.asset ?? "USDT" : undefined;
-  if (!asset || !fiat) {
-    throw Object.assign(new Error("Tell me which market: binancio <asset> <fiat>, e.g. binancio USDT ARS"), { userFacing: true });
-  }
-  asset = asset.toUpperCase();
-  fiat = fiat.toUpperCase();
+  if (!asset || !fiat) throw new BinancioError("missing_market", "Tell me which market: binancio <asset> <fiat>, e.g. binancio USDT ARS");
 
-  // Accept "binancio ars usdt" too.
-  if (CRYPTO.has(fiat) && !CRYPTO.has(asset)) [asset, fiat] = [fiat, asset];
-
-  const pay = await resolvePayMethods(fiat, payNames);
-  const query = {
+  // Also swaps "binancio ars usdt" into USDT/ARS.
+  const built = await buildQuery({
     asset,
     fiat,
-    side: o.operation ?? "BOTH",
-    payMethods: pay.map((m) => m.id),
+    side: o.operation,
+    payMethods: payNames,
     amount,
     merchantsOnly: o.merchants,
-    minOrders: o.minOrders ?? 0,
-    minCompletion: o.minCompletion ?? 0,
+    minOrders: o.minOrders,
+    minCompletion: o.minCompletion,
     trim: o.trim,
     band: o.band,
     fx: o.fx,
-  };
+  });
+  const { query } = built;
+  ({ asset, fiat } = query);
+  const pay = built.payNames.map((name) => ({ name }));
   savePrefs({ asset, fiat, pay: query.payMethods });
 
   const key = [asset, fiat, query.side, ...query.payMethods.sort(), amount ?? "", o.merchants ? "m" : "", query.minOrders, query.minCompletion, o.trim === false ? "all" : o.band].join("|");
@@ -172,7 +167,7 @@ async function run(assetArg, fiatArg, o) {
     recordSnapshot(snapshotOf(m));
     const hits = checkAlerts(m, o);
     const methods = o.byMethod ? byMethod(m.buy?.ads, m.sell?.ads, { band: o.band, trim: o.trim }) : null;
-    if (o.json) console.log(toJSON(m, { top: o.top, query, byMethod: methods }));
+    if (o.json) console.log(JSON.stringify(marketReport(m, { query, top: o.top, methods: Boolean(o.byMethod), methodRows: o.byMethod }), null, 2));
     else if (o.csv) console.log(toCSV(m));
     else {
       const alert = hits.length ? hits.map((h) => green(bold(`🔔 ${h}`))).join("\n ") : undefined;
@@ -212,7 +207,7 @@ async function run(assetArg, fiatArg, o) {
     }
     recordSnapshot(snapshotOf(m));
     const hits = checkAlerts(m, o);
-    if (o.json) console.log(JSON.stringify(JSON.parse(toJSON(m, { top: o.top, query }))));
+    if (o.json) console.log(JSON.stringify(marketReport(m, { query, top: o.top, methods: Boolean(o.byMethod), methodRows: o.byMethod })));
     else {
       const alert = hits.length ? hits.map((h) => green(bold(`🔔 ${h}`))).join("\n ") : undefined;
       process.stdout.write("\x1b[2J\x1b[H");
@@ -232,75 +227,50 @@ async function run(assetArg, fiatArg, o) {
  * `binancio quote 500k ars usdt`: what that amount gets you right now.
  * The currency you have decides the side: fiat → you buy, crypto → you sell.
  */
-async function quote(amount, from, to, o) {
+async function quote(amount, have, want, o) {
   if (o.history === false) disableStore();
-  from = from.toUpperCase();
-  to = to.toUpperCase();
-  let side;
-  if (CRYPTO.has(to) && !CRYPTO.has(from)) side = "BUY";
-  else if (CRYPTO.has(from) && !CRYPTO.has(to)) side = "SELL";
-  else {
-    const fiats = await listFiats().catch(() => []);
-    const isFiat = (c) => fiats.some((f) => f.code === c);
-    if (isFiat(from) && !isFiat(to)) side = "BUY";
-    else if (isFiat(to) && !isFiat(from)) side = "SELL";
-  }
-  if (!side) {
-    throw Object.assign(new Error(`Say what you have and what you want, one fiat and one crypto: binancio quote 500k ARS USDT`), { userFacing: true });
-  }
-  const [asset, fiat] = side === "BUY" ? [to, from] : [from, to];
-  const pay = await resolvePayMethods(fiat, o.pay ?? []);
-  const query = {
-    asset,
-    fiat,
-    side,
-    payMethods: pay.map((m) => m.id),
-    merchantsOnly: o.merchants,
-    minOrders: o.minOrders ?? 0,
-    minCompletion: o.minCompletion ?? 0,
-    band: o.band,
-    fx: o.fx,
-  };
-  const spin = o.json ? { stop() {} } : spinner(`Reading ${asset}/${fiat} ads from Binance P2P…`);
-  let m;
+  const spin = o.json ? { stop() {} } : spinner("Reading ads from Binance P2P…");
+  let r;
   try {
-    m = await getMarket(query);
+    r = await runQuote({
+      amount,
+      have,
+      want,
+      payMethods: o.pay,
+      merchantsOnly: o.merchants,
+      minOrders: o.minOrders,
+      minCompletion: o.minCompletion,
+      band: o.band,
+      fx: o.fx,
+    });
   } finally {
     spin.stop();
   }
-  const s = side === "BUY" ? m.buy : m.sell;
-  const matches = quoteAds(s.ads, { side, amount });
-  const q = { side, amount, have: from, get: to, band: o.band };
   if (o.json) {
-    const atMedian = side === "BUY" ? amount / s.stats.median : amount * s.stats.median;
-    console.log(
-      JSON.stringify(
-        { at: m.at, query: { ...query, amount }, best: matches[0] ?? null, atMedian, fx: m.fx, matches: matches.slice(0, o.top), fits: matches.length },
-        null,
-        2
-      )
-    );
+    console.log(JSON.stringify(quoteReport(r, { top: o.top }), null, 2));
   } else {
     const cols = Math.min(process.stdout.columns || Number(process.env.COLUMNS) || 110, 140);
-    console.log(renderQuote(m, q, matches, { version, filters: describeFilters(query, pay.map((p) => p.name)), top: o.top, cols, fx: m.fx }));
+    const q = { side: r.side, amount, have: r.have, get: r.want, band: r.query.band };
+    console.log(renderQuote(r.m, q, r.matches, { version, filters: describeFilters(r.query, r.payNames), top: o.top, cols, fx: r.m.fx }));
   }
-  if (!matches.length) process.exitCode = 3;
+  if (!r.matches.length) process.exitCode = 3;
 }
 
-async function listCommand(what, fiatArg) {
+async function listCommand(what, fiatArg, o = {}) {
+  const out = (data, text) => console.log(o.json ? JSON.stringify(data, null, 2) : text());
   if (what === "fiats") {
     const fiats = await listFiats();
-    console.log(fiats.map((f) => `${f.code}  ${dim(f.symbol)}`).join("\n"));
+    out({ fiats }, () => fiats.map((f) => `${f.code}  ${dim(f.symbol)}`).join("\n"));
     return;
   }
   const fiat = (fiatArg ?? loadPrefs().fiat ?? "").toUpperCase();
-  if (!fiat) throw Object.assign(new Error(`Which fiat? binancio ${what} <fiat>`), { userFacing: true });
+  if (!fiat) throw new BinancioError("missing_fiat", `Which fiat? binancio ${what} <fiat>`);
   if (what === "assets") {
     const assets = await listAssets(fiat);
-    console.log(assets.map((a) => `${a.code.padEnd(10)} ${dim(a.name ?? "")}`).join("\n"));
+    out({ fiat, assets }, () => assets.map((a) => `${a.code.padEnd(10)} ${dim(a.name ?? "")}`).join("\n"));
   } else {
     const methods = await listPayMethods(fiat);
-    console.log(methods.map((m) => `${m.name.padEnd(28)} ${dim(m.id)}`).join("\n"));
+    out({ fiat, methods }, () => methods.map((m) => `${m.name.padEnd(28)} ${dim(m.id)}`).join("\n"));
   }
 }
 
@@ -387,8 +357,20 @@ The exit code is 3 when --alert-below/--alert-above did not fire.`
       { fiats: "list fiat currencies", assets: "list cryptos tradable for a fiat", methods: "list payment methods for a fiat" }[what]
     );
     if (what !== "fiats") cmd.argument("[fiat]");
-    cmd.action((fiat) => listCommand(what, typeof fiat === "string" ? fiat : undefined));
+    cmd.option("--json", "print JSON");
+    cmd.action((...args) => {
+      const o = args.at(-2);
+      return listCommand(what, typeof args[0] === "string" ? args[0] : undefined, o);
+    });
   }
+
+  program
+    .command("mcp")
+    .description("run as an MCP server over stdio, for Claude, Codex, Cursor and other agents")
+    .action(async () => {
+      const { serve } = await import("./mcp.js");
+      await serve({ version });
+    });
 
   try {
     await program.parseAsync(argv);
@@ -397,8 +379,15 @@ The exit code is 3 when --alert-below/--alert-above did not fire.`
       process.exitCode = 130;
       return;
     }
-    const msg = err?.userFacing || err?.name === "BinanceError" ? err.message : `Could not reach Binance P2P: ${err?.cause?.code ?? err?.message ?? err}`;
-    console.error(`\n ${red("✖")} ${msg}\n`);
+    const known = err?.userFacing || err?.name === "BinanceError";
+    const msg = known ? err.message : `Could not reach Binance P2P: ${err?.cause?.code ?? err?.message ?? err}`;
+    if (argv.includes("--json")) {
+      // Agents parse this; the code is stable, the message is for people.
+      const code = err instanceof BinancioError ? err.code : err?.name === "BinanceError" ? "binance_error" : "network_error";
+      console.error(JSON.stringify({ error: { code, message: msg } }));
+    } else {
+      console.error(`\n ${red("✖")} ${msg}\n`);
+    }
     process.exitCode = 1;
   }
 }

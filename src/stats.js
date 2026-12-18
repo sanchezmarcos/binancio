@@ -111,7 +111,7 @@ export function byMethod(buyAds = [], sellAds = [], { band = 5, trim = true } = 
   const add = (ads, key) => {
     const kept = trim ? removeOutliers(ads, { band }).kept : ads;
     for (const ad of kept) {
-      ad.methodIds.forEach((id, i) => {
+      (ad.methodIds ?? []).forEach((id, i) => {
         const row = rows.get(id) ?? { id, name: ad.methods[i] ?? id, buy: null, sell: null };
         // Ads come best-first, so the first one seen per method is its best.
         row[key] ??= { best: ad.price, count: 0 };

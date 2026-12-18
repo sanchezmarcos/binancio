@@ -94,10 +94,14 @@ With `--watch`, the terminal bell rings when an alert starts firing.
 ### For scripts
 
 ```sh
-binancio usdt ars --json | jq '.buy.stats.median'
+binancio usdt ars --json | jq '.buy.median'
+binancio quote 500k ars usdt --json | jq '.best.receive'
 binancio usdt ars --json --watch 60 >> prices.jsonl   # one JSON line per refresh
 binancio usdt ars --csv > ads.csv                      # every ad, both sides
+binancio methods ars --json                            # also: assets, fiats
 ```
+
+JSON reports carry `schemaVersion` and a `legend` explaining each side. With `--json`, errors go to stderr as `{"error":{"code","message"}}` with exit code 1; the codes are `missing_market`, `missing_fiat`, `bad_side`, `bad_amount`, `bad_quote_pair`, `unknown_payment_method`, `binance_error` and `network_error`.
 
 Or use it as a library:
 
@@ -107,6 +111,35 @@ import { getMarket } from "binancio";
 const m = await getMarket({ asset: "USDT", fiat: "ARS", payMethods: ["MercadoPagoNew"] });
 console.log(m.buy.stats.best, m.sell.stats.best, m.spread.pct);
 ```
+
+### With AI agents (Claude, Codex, Cursor…)
+
+Binancio is an [MCP](https://modelcontextprotocol.io) server too, so agents can ask it for P2P prices directly. It exposes five read-only tools: `get_p2p_market`, `quote_p2p_amount`, `list_payment_methods`, `list_p2p_assets` and `list_p2p_fiats`.
+
+```sh
+# Claude Code
+claude mcp add binancio -- npx -y binancio mcp
+
+# Codex
+codex mcp add binancio -- npx -y binancio mcp
+```
+
+Any other MCP client (Claude Desktop, Cursor, Windsurf…) takes the same command in its config:
+
+```json
+{ "mcpServers": { "binancio": { "command": "npx", "args": ["-y", "binancio", "mcp"] } } }
+```
+
+Then ask things like *"¿a cuánto está el USDT con Mercado Pago?"* or *"how many USDT do I get for 500k ARS, and how does that compare with the MEP dollar?"*.
+
+There is also a skill that teaches agents when to use Binancio and how to read its numbers (it works with or without the MCP server). For Claude Code:
+
+```sh
+mkdir -p ~/.claude/skills/binancio
+curl -fsSL https://raw.githubusercontent.com/sanchezmarcos/binancio/master/skills/binancio/SKILL.md -o ~/.claude/skills/binancio/SKILL.md
+```
+
+For Codex, put the same file in `~/.codex/skills/binancio/SKILL.md`.
 
 ### All options
 
@@ -149,6 +182,7 @@ The v1 flags (`--ticker`, `--fiat`, `--pay-types`) still work.
 - Official, MEP, CCL and blue dollar next to P2P for ARS; BCV and parallel for VES.
 - ⚠ flags on ads from advertisers with little history, low completion or off-market prices.
 - Fits 80-column terminals: less important columns drop out first.
+- Agent-ready: `binancio mcp` (MCP server for Claude, Codex, Cursor…), a skill, JSON on every command with stable error codes.
 - Median, weighted average, middle-80% range, liquidity and a price distribution sparkline; off-market ads filtered out.
 - The best ads with limits, availability, advertiser reputation and payment methods.
 - Filters: amount, several payment methods at once, merchants, minimum orders, minimum completion rate.

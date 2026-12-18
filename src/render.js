@@ -287,16 +287,6 @@ export function renderQuote(m, q, matches, { version, filters, top = 5, cols = 1
   return out.join("\n");
 }
 
-export function toJSON(m, { top = 5, query, byMethod } = {}) {
-  const side = (s) =>
-    s && {
-      total: s.total,
-      stats: s.stats,
-      top: s.ads.slice(0, top),
-    };
-  return JSON.stringify({ ...m, query, buy: side(m.buy), sell: side(m.sell), ...(byMethod ? { byMethod } : {}) }, null, 2);
-}
-
 const csvCell = (v) => {
   const s = v == null ? "" : String(v);
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;

@@ -1,7 +1,7 @@
 {
   "name": "binancio",
   "version": "2.0.0",
-  "description": "Binance P2P prices in your terminal: best price, median, spread, live watch and alerts for any crypto/fiat pair.",
+  "description": "Binance P2P prices in your terminal and for AI agents: best price, median, spread, quotes, live watch and alerts for any crypto/fiat pair. Includes an MCP server.",
   "type": "module",
   "bin": {
     "binancio": "bin/binancio.js"
@@ -38,7 +38,10 @@
     "dolar",
     "cli",
     "price",
-    "median"
+    "median",
+    "mcp",
+    "mcp-server",
+    "ai-agent"
   ],
   "dependencies": {
     "@inquirer/checkbox": "^4.3.2",
@@ -47,5 +50,8 @@
     "@inquirer/select": "^4.4.2",
     "commander": "^14.0.3",
     "picocolors": "^1.1.1"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3"
   }
 }

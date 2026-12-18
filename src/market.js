@@ -3,6 +3,7 @@
 import { fetchAds, fetchAssets, fetchFiats, fetchPayMethods } from "./api.js";
 import { filterByReputation, spread, summarize } from "./stats.js";
 import { cached } from "./store.js";
+import { BinancioError } from "./errors.js";
 import { fetchFx, hasFx, USD_STABLES } from "./fx.js";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -28,9 +29,10 @@ export async function resolvePayMethods(fiat, names, opts) {
     if (hit) return hit;
     const close = known.filter((m) => squash(m.name).includes(q.slice(0, 4))).slice(0, 5);
     const hint = close.length ? ` Did you mean: ${close.map((m) => m.name).join(", ")}?` : "";
-    const err = new Error(`Unknown payment method "${name}" for ${fiat}.${hint} Run \`binancio methods ${fiat}\` to list them.`);
-    err.userFacing = true;
-    throw err;
+    throw new BinancioError(
+      "unknown_payment_method",
+      `Unknown payment method "${name}" for ${fiat}.${hint} Run \`binancio methods ${fiat}\` to list them.`
+    );
   });
 }
 
