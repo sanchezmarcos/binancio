@@ -9,7 +9,7 @@ npx binancio usdt ars
 ```
 
 ```
- binancio 2.0.0   USDT ⇄ ARS   Dec 18, 05:26 PM
+ binancio 2.1.0   USDT ⇄ ARS   Dec 18, 05:26 PM
  any payment method
 
                    You buy USDT            You sell USDT
@@ -58,7 +58,7 @@ binancio assets ars                      # cryptos tradable for a fiat
 `binancio quote <amount> <have> <want>` answers "how much do I get?". The currency you have decides the side: fiat means you buy, crypto means you sell. It only counts ads whose limits and availability fit the amount, picks the one that gives you the most, and compares it with a median ad and, for ARS and VES, with the reference dollar. Amounts take `500000`, `500_000`, `500k` or `1.5m`. The exit code is 3 when no ad takes the amount.
 
 ```
- binancio 2.0.0   500,000 ARS → USDT
+ binancio 2.1.0   500,000 ARS → USDT
 
    You get         286.63 USDT at 1,744.40 ARS/USDT
    At the median   284.90 USDT (best ad gives +1.73 more)

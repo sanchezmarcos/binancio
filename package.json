@@ -1,6 +1,6 @@
 {
   "name": "binancio",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Binance P2P prices in your terminal and for AI agents: best price, median, spread, quotes, live watch and alerts for any crypto/fiat pair. Includes an MCP server.",
   "type": "module",
   "bin": {
