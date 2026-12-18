@@ -190,9 +190,9 @@ The v1 flags (`--ticker`, `--fiat`, `--pay-types`) still work.
 - Change since your last check, remembered preferences.
 - Assets, fiats and payment methods come live from Binance (cached for a day), so new ones work without a release.
 - 3 requests in parallel instead of 14 in series, with timeouts and retries.
-- Fixes from 1.x: `--fiat` was validated against the wrong list, `--pay-types` never matched mixed-case methods, min/max assumed sorted results, and an empty market crashed.
+- Fixes from 1.x: flags were case-sensitive (`-t eth` failed), a market with no ads hung, and off-market ads dragged the minimum and median.
 
-Requires Node.js 20 or newer.
+Requires Node.js 20 or newer. The full history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Installation
 
