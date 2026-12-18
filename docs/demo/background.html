@@ -1,0 +1,91 @@
+<!doctype html>
+<!-- Backdrop for docs/demo.gif. The terminal recording is laid over the dark
+     area on the right by build.sh, so keep that area a flat #26262a. -->
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700;800&display=block" rel="stylesheet">
+<style>
+  :root { --bg: #26262a; --gold: #f0b90b; --gold-2: #ffd654; --ink: #f5f5f7; --muted: #b9b9c2; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1280px; height: 800px; overflow: hidden; background: var(--bg); }
+  body { font-family: Poppins, sans-serif; color: var(--ink); position: relative; }
+
+  /* Ambient decoration, all on the left and the edges. */
+  .glow { position: absolute; border-radius: 50%; filter: blur(70px); opacity: .55; }
+  .glow.a { width: 300px; height: 300px; left: -140px; top: -150px; background: radial-gradient(circle, #f0b90b 0%, transparent 70%); }
+  .glow.b { width: 280px; height: 280px; left: -150px; bottom: -160px; background: radial-gradient(circle, #f0b90b 0%, transparent 70%); opacity: .4; }
+  .dots { position: absolute; background-image: radial-gradient(rgba(255,255,255,.22) 1.2px, transparent 1.4px); background-size: 11px 11px; }
+  .dots.gold { background-image: radial-gradient(rgba(240,185,11,.55) 1.2px, transparent 1.4px); }
+  .chev { position: absolute; color: rgba(255,255,255,.22); font: 600 15px/1 Poppins; letter-spacing: 22px; }
+  .outline { position: absolute; border: 1.5px solid rgba(255,255,255,.12); transform: rotate(45deg); }
+
+  .panel { position: absolute; left: 56px; top: 0; width: 320px; height: 800px; display: flex; flex-direction: column; justify-content: center; }
+  .robot { width: 170px; margin-left: 50px; }
+  .coins { display: flex; gap: 9px; margin: 12px 0 30px 34px; }
+  .coin { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font: 700 13px/1 Poppins; color: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+  h1 { font-size: 60px; font-weight: 800; letter-spacing: -1px; line-height: 1; display: flex; align-items: flex-start; gap: 10px; }
+  .badge { font-size: 13px; font-weight: 700; color: #1c1c1f; background: var(--gold); border-radius: 999px; padding: 4px 10px 3px; letter-spacing: 0; margin-top: 6px; }
+  h2 { font-size: 33px; font-weight: 700; color: var(--gold); line-height: 1.15; margin-top: 4px; letter-spacing: -.3px; }
+  p { font-size: 17px; font-weight: 500; color: var(--muted); line-height: 1.45; margin-top: 22px; }
+  p b { color: var(--ink); font-weight: 600; }
+  ul { list-style: none; padding: 0; margin-top: 20px; display: grid; gap: 9px; }
+  li { font-size: 15px; font-weight: 500; color: var(--ink); display: flex; align-items: center; gap: 10px; }
+  li::before { content: ""; width: 18px; height: 18px; flex: none; border-radius: 50%; background: var(--gold) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5.5 10.5l3 3 6-7' fill='none' stroke='%231c1c1f' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/14px no-repeat; }
+  .cmd { margin-top: 28px; align-self: flex-start; font: 600 16px/1 "SF Mono", Menlo, monospace; color: var(--gold-2); background: rgba(0,0,0,.35); border: 1px solid rgba(240,185,11,.35); border-radius: 10px; padding: 12px 16px; }
+  .cmd span { color: var(--muted); margin-right: 8px; }
+
+  /* Yellow pointer into the terminal, as in the original. */
+  .pointer { position: absolute; left: 392px; top: 330px; width: 0; height: 0; border-top: 46px solid transparent; border-bottom: 46px solid transparent; border-right: 40px solid var(--gold); }
+</style>
+</head>
+<body>
+  <div class="glow a"></div><div class="glow b"></div>
+  <div class="dots" style="left:0;top:150px;width:70px;height:130px"></div>
+  <div class="dots gold" style="left:110px;top:150px;width:90px;height:60px;opacity:.7"></div>
+  <div class="dots" style="left:0;top:330px;width:40px;height:120px;opacity:.6"></div>
+  <div class="dots" style="left:250px;top:26px;width:110px;height:44px"></div>
+  <div class="dots" style="left:250px;bottom:20px;width:120px;height:40px"></div>
+  <div class="dots gold" style="right:24px;top:6px;width:120px;height:18px;opacity:.6"></div>
+  <div class="dots gold" style="right:24px;bottom:6px;width:120px;height:18px;opacity:.6"></div>
+  <div class="outline" style="left:-60px;top:60px;width:110px;height:110px"></div>
+  <div class="outline" style="left:-70px;top:72px;width:110px;height:110px"></div>
+  <div class="chev" style="left:16px;bottom:96px">^^^^</div>
+  <div class="chev" style="left:16px;bottom:62px">^^^^</div>
+  <div class="chev" style="left:16px;bottom:28px">^^^^</div>
+  <div class="chev" style="left:400px;top:120px;letter-spacing:0;line-height:34px">^<br>^<br>^</div>
+
+  <div class="panel">
+    <svg class="robot" viewBox="0 0 170 130" aria-hidden="true">
+      <line x1="85" y1="4" x2="85" y2="24" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="85" cy="6" r="6" fill="#fff"/>
+      <rect x="8" y="22" width="154" height="88" rx="40" fill="#24254d" stroke="#fff" stroke-width="8"/>
+      <circle cx="53" cy="62" r="15" fill="#7fe3c9"/><circle cx="117" cy="62" r="15" fill="#7fe3c9"/>
+      <circle cx="58" cy="56" r="4.5" fill="#fff"/><circle cx="122" cy="56" r="4.5" fill="#fff"/>
+      <path d="M72 76 h26 v6 a13 13 0 0 1 -26 0 z" fill="#ff7fa6"/>
+      <circle cx="85" cy="112" r="15" fill="#f0b90b" stroke="#26262a" stroke-width="3"/>
+      <path d="M85 103 l9 9 -9 9 -9 -9z" fill="#26262a"/>
+    </svg>
+    <div class="coins">
+      <div class="coin" style="background:#26a17b">₮</div>
+      <div class="coin" style="background:#f7931a">₿</div>
+      <div class="coin" style="background:#627eea">Ξ</div>
+      <div class="coin" style="background:#f0b90b;color:#1c1c1f">◆</div>
+      <div class="coin" style="background:#2775ca">$</div>
+      <div class="coin" style="background:linear-gradient(135deg,#9945ff,#14f195)">S</div>
+    </div>
+    <h1>BINANCIO <span class="badge">v2</span></h1>
+    <h2>Binance P2P Bot</h2>
+    <p>Real <b>P2P prices</b> for any crypto and fiat, right on your console in seconds.</p>
+    <ul>
+      <li>Both sides, median &amp; spread</li>
+      <li>Quotes for any amount</li>
+      <li>MEP, CCL &amp; blue next to P2P</li>
+      <li>Live watch &amp; price alerts</li>
+    </ul>
+    <div class="cmd"><span>$</span>npx binancio</div>
+  </div>
+  <div class="pointer"></div>
+</body>
+</html>
