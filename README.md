@@ -2,7 +2,7 @@
 
 Binancio reads every ad on Binance P2P for a crypto/fiat pair and tells you what the market really pays: the best price on each side, the median, the spread, the best price per payment method, how prices moved since you last looked, and the best ads to take right now. Ask it what an amount gets you, and in Argentina and Venezuela it puts P2P next to the official and parallel dollar.
 
-<p align="center"><img width="100%" src="docs/demo.gif" alt="binancio showing the USDT/ARS market, the best price per payment method and a quote for 500,000 ARS"></p>
+<p align="center"><img width="100%" src="docs/demo.gif" alt="Binancio picking a market from menus, then a quote for 500,000 ARS and the best price per payment method"></p>
 
 ```sh
 npx binancio usdt ars
@@ -138,7 +138,7 @@ The v1 flags (`--ticker`, `--fiat`, `--pay-types`) still work.
 - **Best price** is the first ad Binance would show you: the cheapest one to buy from, the highest bid to sell to.
 - **Off-market ads** are left out of the stats. P2P books carry long tails of lowball bids and the odd ad far from the rest, which drag averages around. Binancio takes the median of the 20 best ads as the anchor and counts only ads within 5% of it (`--band` to change, `--no-trim` to count everything). They still show up in `--csv`.
 - **Weighted avg** weights each ad by how much crypto it has available.
-- **Spread** is the best buy price minus the best sell price. A negative spread happens when the best ads on each side want different payment methods.
+- **Spread** is the best buy price minus the best sell price. A negative spread means someone sells for less than someone else buys; usually the two ads want different payment methods or amounts, so check before counting on it (`-b` shows it per method).
 - **Since …** compares the median with the last time you checked the same market and filters. History lives in `~/.local/state/binancio`; `--no-history` turns it off.
 
 ## What's new in 2.0

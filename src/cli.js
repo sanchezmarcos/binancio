@@ -71,7 +71,12 @@ async function interview(defaults) {
   const pay = methods.length
     ? await checkbox({
         message: "Payment methods (space to pick, none = any)",
-        choices: methods.map((m) => ({ name: m.name, value: m.id, checked: previous.includes(m.id) })),
+        choices: methods.map((m) => ({
+          // Binance has a few methods with the same display name (two "Uala"s for ARS).
+          name: methods.filter((o) => o.name === m.name).length > 1 ? `${m.name} ${dim(m.id)}` : m.name,
+          value: m.id,
+          checked: previous.includes(m.id),
+        })),
         pageSize: 12,
       })
     : [];

@@ -123,7 +123,7 @@ export function renderMarket(m, { version, filters, previous, previousLabel, top
   if (m.spread) {
     out.push("");
     out.push(`   ${pad(dim("Spread"), L)}${bold(`${price(m.spread.abs)} ${m.fiat}`)} ${dim(`(${m.spread.pct.toFixed(2)}% of mid ${price(m.spread.mid)})`)}`);
-    if (m.spread.abs < 0) out.push(`   ${pad("", L)}${dim("Crossed: the best ads use different payment methods.")}`);
+    if (m.spread.abs < 0) out.push(`   ${pad("", L)}${dim("Crossed book: check payment methods and limits.")}`);
   }
   if (fx && USD_LIKE.has(m.asset)) out.push("", ...renderFx(m, fx, price, L));
 
@@ -215,7 +215,12 @@ export function renderByMethod(m, rows, { cols = 100, limit = 10 } = {}) {
   const shown = rows.slice(0, limit);
   const sides = [m.buy && "buy", m.sell && "sell"].filter(Boolean);
   const cols_ = [
-    { h: "Method", align: pad, cell: (r) => cut(r.name, 26) },
+    {
+      h: "Method",
+      align: pad,
+      // Same display name, different Binance method: show the id to tell them apart.
+      cell: (r) => cut(rows.filter((o) => o.name === r.name).length > 1 ? `${r.name} ${dim(r.id)}` : r.name, 30),
+    },
     ...sides.flatMap((side) => [
       { h: side === "buy" ? "Buy" : "Sell", align: padL, cell: (r) => (r[side] ? price(r[side].best) : dim("—")) },
       { h: "ads", align: padL, cell: (r) => dim(String(r[side]?.count ?? 0)) },
